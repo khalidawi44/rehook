@@ -107,8 +107,8 @@ export const FeedPanel: React.FC<{
     }
   };
   const Btn: React.FC<{ onClick: () => void; label: string; icon: string; active?: boolean; title?: string }> = ({ onClick, label, icon, active, title }) => (
-    <button onClick={onClick} title={title ?? label} className="flex flex-col items-center gap-0.5 text-[11px] text-zinc-200 drop-shadow">
-      <span className={`grid h-11 w-11 place-items-center rounded-full text-xl ${active ? "bg-green-500 text-black" : "bg-black/60 hover:bg-black/80"}`}>{icon}</span>
+    <button onClick={onClick} title={title ?? label} className="flex flex-col items-center gap-0.5 text-[10px] text-zinc-200 drop-shadow sm:text-[11px]">
+      <span className={`grid h-9 w-9 place-items-center rounded-full text-base sm:h-11 sm:w-11 sm:text-xl ${active ? "bg-green-500 text-black" : "bg-black/60 hover:bg-black/80"}`}>{icon}</span>
       {label}
     </button>
   );
@@ -134,7 +134,7 @@ export const FeedPanel: React.FC<{
           <p className="mt-2 text-sm">Les vidéos variées arrivent à la prochaine découverte (page Explorer de TikTok : danse, comédie, beauté, sport…). Lance « Actualiser » en haut, puis reviens ici.</p>
         </div>
       ) : null}
-      <div ref={box} className="scrollbar-thin mx-auto max-w-[480px] snap-y snap-mandatory overflow-y-auto rounded-2xl bg-black" style={{ height: "calc(100vh - 230px)", minHeight: 520 }}>
+      <div ref={box} className="feed-box scrollbar-thin mx-auto max-w-[480px] snap-y snap-mandatory overflow-y-auto rounded-2xl bg-black">
         {cards.map((c, i) => {
           const active = i === current;
           const near = Math.abs(i - current) <= 1;
@@ -172,7 +172,7 @@ export const FeedPanel: React.FC<{
                 <p className="mt-1 line-clamp-3 text-zinc-200">{c.caption || <span className="italic text-zinc-400">sans légende</span>}</p>
                 <div className="mt-1 text-xs text-zinc-400">👁 {fmtNum(c.metrics.views)} · ⏱ {fmtNum(c.metrics.viewsPerHour)}/h{c.music ? ` · 🎵 ${c.music}` : ""}</div>
               </div>
-              <div className="absolute bottom-20 right-2 flex flex-col gap-3">
+              <div className="absolute bottom-2 right-1.5 flex flex-col gap-1 sm:bottom-20 sm:right-2 sm:gap-3">
                 <Btn onClick={() => save(c)} icon={c.favorite ? "💾" : "🔖"} label={c.favorite ? "Enregistrée" : "Enregistrer"} active={c.favorite} title="Garder pour plus tard" />
                 <Btn onClick={() => follow(c)} icon={c.account.followed ? "✓" : "➕"} label={c.account.followed ? "Suivi" : "Suivre"} active={c.account.followed} title={`Suivre @${c.account.handle}`} />
                 <Btn onClick={() => onRecreate(c)} icon="↻" label="Recréer" />

@@ -59,6 +59,7 @@ export const App: React.FC = () => {
   };
   const [showSettings, setShowSettings] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [notifPermission, setNotifPermission] = useState<string>(typeof Notification !== "undefined" ? Notification.permission : "unsupported");
@@ -216,38 +217,38 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen pb-20">
+    <div className="min-h-screen overflow-x-hidden pb-24 sm:pb-20">
       <header className="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-2 px-3 py-2 sm:gap-4 sm:px-4 sm:py-3">
+        <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-2 sm:flex-wrap sm:gap-4 sm:px-4 sm:py-3">
           <div className="flex items-center gap-2">
-            <img src="/icons/rehook.svg" alt="" className="h-10 w-10 rounded-xl" />
-            <span className="brand-word text-2xl uppercase text-white">Rehook</span>
+            <img src="/icons/rehook.svg" alt="" className="h-8 w-8 rounded-lg sm:h-10 sm:w-10 sm:rounded-xl" />
+            <span className="brand-word hidden text-2xl uppercase text-white min-[420px]:inline">Rehook</span>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="hidden flex-wrap gap-2 sm:flex">
             <Stat value={stats?.viralToday} label="virales aujourd'hui" accent />
             <Stat value={stats?.total} label="vidéos relevées" />
             <Stat value={stats?.followed} label="comptes suivis" />
           </div>
           <div className="ml-auto flex items-center gap-2">
             <ChannelSwitcher notify={notify} />
-            <button onClick={() => setShowImport(true)} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800">
-              <span className="sm:hidden">+ URL</span>
-              <span className="hidden sm:inline">+ Importer une URL</span>
+            <button onClick={() => setShowImport(true)} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block">
+              + Importer une URL
             </button>
-            <button onClick={() => setShowSettings(true)} className="rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800" aria-label="Réglages">
-              <span className="sm:hidden">⚙️</span>
-              <span className="hidden sm:inline">Réglages</span>
+            <button onClick={() => setShowSettings(true)} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block" aria-label="Réglages">
+              Réglages
             </button>
             <button
               onClick={refresh}
               disabled={stats?.run.running}
+              aria-label="Actualiser"
               className="rounded-lg bg-zinc-100 px-3 py-2 text-sm font-semibold text-black hover:bg-white disabled:opacity-50"
             >
-              {stats?.run.running ? "Relevé en cours…" : "Actualiser"}
+              <span className="sm:hidden">{stats?.run.running ? "…" : "↻"}</span>
+              <span className="hidden sm:inline">{stats?.run.running ? "Relevé en cours…" : "Actualiser"}</span>
             </button>
           </div>
         </div>
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-2 px-3 pb-2 text-xs text-zinc-400 sm:px-4">
+        <div className="mx-auto hidden max-w-7xl flex-wrap items-center gap-2 px-3 pb-2 text-xs text-zinc-400 sm:flex sm:px-4">
           <span className={`h-2 w-2 rounded-full ${stats?.run.running ? "animate-pulse bg-amber-400" : "bg-emerald-500"}`} />
           {stats?.run.running ? (
             <span>Relevé en cours : {stats.run.step || "démarrage"}</span>
@@ -287,7 +288,17 @@ export const App: React.FC = () => {
       </header>
 
       <main className="mx-auto max-w-7xl px-3 pt-3 sm:px-4 sm:pt-4">
-        <nav className="scrollbar-thin -mx-3 flex items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-zinc-800 px-3 text-sm sm:mx-0 sm:flex-wrap sm:px-0">
+        {/* Téléphone : résumé d'une ligne, la navigation est en bas de l'écran. */}
+        <div className="mb-2 flex items-center gap-2 text-xs text-zinc-400 sm:hidden">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${stats?.run.running ? "animate-pulse bg-amber-400" : "bg-emerald-500"}`} />
+          <span className="truncate">
+            {stats?.run.running ? `Relevé : ${stats.run.step || "démarrage"}` : `${fmtNum(stats?.viralToday ?? 0)} virales · ${fmtNum(stats?.total ?? 0)} vidéos · ${fmtNum(stats?.followed ?? 0)} suivis`}
+          </span>
+          {stats?.update.available ? (
+            <button onClick={startUpdate} className="ml-auto shrink-0 rounded bg-green-500 px-2 py-0.5 font-semibold text-black">⬆️ Mise à jour</button>
+          ) : null}
+        </div>
+        <nav className="scrollbar-thin -mx-3 hidden items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-zinc-800 px-3 text-sm sm:mx-0 sm:flex sm:flex-wrap sm:px-0">
           <TabBtn active={tab === "feed"} onClick={() => setTab("feed")}>
             📺 Fil
           </TabBtn>
@@ -363,7 +374,7 @@ export const App: React.FC = () => {
                 }
               />
             ) : null}
-            <div className="my-4 flex flex-wrap items-center gap-2 text-sm">
+            <div className="scrollbar-thin -mx-3 my-3 flex items-center gap-2 overflow-x-auto whitespace-nowrap px-3 text-sm sm:mx-0 sm:my-4 sm:flex-wrap sm:overflow-visible sm:whitespace-normal sm:px-0">
               {tab === "viral" || tab === "all" ? <div className="flex overflow-hidden rounded-lg border border-zinc-700">
                 {PERIODS.map((p) => (
                   <button
@@ -406,9 +417,9 @@ export const App: React.FC = () => {
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Rechercher (légende, compte, hashtag)"
-                className="min-w-60 flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5"
+                className="min-w-44 flex-1 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 sm:min-w-60"
               />
-              <div className="flex items-center gap-1 rounded-lg border border-zinc-700 px-2 py-1" title="Taille des miniatures">
+              <div className="hidden items-center gap-1 rounded-lg border border-zinc-700 px-2 py-1 sm:flex" title="Taille des miniatures">
                 <span className="text-xs text-zinc-500">Miniatures</span>
                 {[1, 2, 3, 4].map((z) => (
                   <button key={z} onClick={() => setZoomSaved(z)} className={`rounded px-2 py-0.5 text-xs ${zoom === z ? "bg-zinc-100 text-black" : "hover:bg-zinc-800"}`}>
@@ -481,6 +492,61 @@ export const App: React.FC = () => {
           />
         ) : null}
       </main>
+
+      {/* Téléphone : barre de navigation en bas, comme une appli. */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-zinc-800 bg-zinc-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden">
+        {(
+          [
+            ["feed", "📺", "Fil"],
+            ["viral", "🔥", "Viral"],
+            ["followed", "👥", "Suivis"],
+            ["montage", "✂️", "Montage"],
+          ] as const
+        ).map(([k, icon, label]) => (
+          <button key={k} onClick={() => { setTab(k); setShowMore(false); }} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${tab === k && !showMore ? "text-green-400" : "text-zinc-400"}`}>
+            <span className="text-xl leading-none">{icon}</span>
+            {label}
+          </button>
+        ))}
+        <button onClick={() => setShowMore(!showMore)} className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${showMore || !["feed", "viral", "followed", "montage"].includes(tab) ? "text-green-400" : "text-zinc-400"}`}>
+          <span className="text-xl leading-none">☰</span>
+          Plus
+          {stats?.unseenAlerts ? <span className="absolute right-4 top-1 h-2.5 w-2.5 rounded-full bg-red-500" /> : null}
+        </button>
+      </nav>
+      {showMore ? (
+        <div className="fixed inset-0 z-20 bg-black/70 sm:hidden" onClick={() => setShowMore(false)}>
+          <div className="absolute inset-x-0 bottom-0 rounded-t-2xl border-t border-zinc-700 bg-zinc-900 p-4 pb-24" onClick={(e) => e.stopPropagation()}>
+            <div className="grid grid-cols-3 gap-2 text-sm">
+              {(
+                [
+                  ["all", "🎞️", "Toutes les vidéos"],
+                  ["saved", "💾", "Enregistrées"],
+                  ["accounts", "📇", "Comptes"],
+                  ["alerts", "🚨", "Alertes"],
+                  ["recorder", "🎥", "Enregistreur"],
+                  ["planning", "📅", "Planning"],
+                  ["jobs", "🎬", "Recréations"],
+                ] as const
+              ).map(([k, icon, label]) => (
+                <button key={k} onClick={() => { setTab(k); setShowMore(false); if (k === "alerts") api.alertsSeen().then(loadStats).catch(() => {}); }} className={`flex flex-col items-center gap-1 rounded-xl border p-3 ${tab === k ? "border-green-500 text-green-300" : "border-zinc-700"}`}>
+                  <span className="text-2xl leading-none">{icon}</span>
+                  <span className="text-center text-xs">{label}</span>
+                </button>
+              ))}
+              <button onClick={() => { setShowImport(true); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
+                <span className="text-2xl leading-none">🔗</span>
+                <span className="text-center text-xs">Importer une URL</span>
+              </button>
+              <button onClick={() => { setShowSettings(true); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
+                <span className="text-2xl leading-none">⚙️</span>
+                <span className="text-center text-xs">Réglages</span>
+              </button>
+            </div>
+            {stats && !stats.providers.anthropic ? <p className="mt-3 rounded bg-amber-500/15 p-2 text-xs text-amber-300">Clé Anthropic absente : la recréation et les idées ne marcheront pas.</p> : null}
+          </div>
+        </div>
+      ) : null}
 
       {detail ? (
         <VideoModal

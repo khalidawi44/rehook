@@ -57,6 +57,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 22/11/2026 : Fabrice précise que ses **lives se font sur Discord**, pas sur Twitch. Photo de profil TikTok posée. Le lien de la bio TikTok doit pointer vers le serveur Discord (invitation permanente). Serveur Discord de Fabrice : https://discord.gg/4ZQquVXnY (donné le 22/11/2026, validité et expiration non vérifiées).
 
+- 02/12/2026 : Fabrice veut travailler depuis son iPhone. Mise en page téléphone refaite : en-tête compact, barre de navigation en bas (Fil, Viral, Suivis, Montage, Plus), menu « Plus » pour le reste, filtres sur une ligne, cartes sur deux colonnes, fil plein écran. Vérifié sur un écran d'iPhone 13 simulé avec des vidéos de démonstration. Accès : même Wi-Fi que le PC (QR code dans Réglages) ; hors de chez lui il faut la version hébergée (`deploy/`), jamais testée en vrai.
+
 ## 6. À faire
 
 Côté Fabrice :

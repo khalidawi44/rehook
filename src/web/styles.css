@@ -79,3 +79,27 @@ body {
 @font-face { font-family: "Lobster"; src: url("/public/fonts/Lobster-Regular.ttf"); }
 @font-face { font-family: "Permanent Marker"; src: url("/public/fonts/PermanentMarker-Regular.ttf"); }
 @font-face { font-family: "Rubik Spray Paint"; src: url("/public/fonts/RubikSprayPaint-Regular.ttf"); }
+
+/* Fil vertical : presque tout l'écran sur téléphone (sous l'en-tête, au-dessus de la barre du bas). */
+.feed-box {
+  height: calc(100vh - 230px);
+  min-height: 520px;
+}
+@media (max-width: 639px) {
+  .feed-box {
+    height: calc(100dvh - 215px);
+    min-height: 0;
+    border-radius: 0.75rem;
+  }
+}
+
+/* Téléphone : cartes sur deux colonnes, quel que soit le réglage de taille choisi sur ordinateur. */
+@media (max-width: 639px) {
+  [class*="grid-zoom-"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.5rem;
+  }
+  [class*="grid-zoom-"] .card-cover {
+    aspect-ratio: 9 / 14;
+  }
+}
