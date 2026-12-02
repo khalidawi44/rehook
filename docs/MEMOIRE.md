@@ -63,6 +63,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 02/12/2026 : le Codespace de Fabrice démarre (port 3001 ouvert) mais la page reste vide sur l'iPhone. Corrections poussées sans pouvoir les tester en vrai : attributs `crossorigin` retirés du HTML, pas de service worker sur les adresses `github.dev`, message d'erreur affiché à l'écran après 9 secondes. Fabrice ne peut pas taper dans le terminal depuis le téléphone : toute consigne doit se faire au doigt. Rendre le port public automatiquement a été écarté (cela contourne la protection GitHub).
 
+- 02/12/2026 : **Rehook fonctionne sur l'iPhone de Fabrice via GitHub Codespaces**, après qu'il a tapé la commande de démarrage dans le terminal du Codespace. Reste à confirmer s'il a fallu passer le port en public, et si le démarrage automatique marche sans intervention.
+
 ## 6. À faire
 
 Côté Fabrice :
