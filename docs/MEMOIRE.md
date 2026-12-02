@@ -69,6 +69,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 02/12/2026, confirmé par Fabrice : sur iPhone, Rehook dans Codespaces ne s'affiche qu'avec le **port 3001 en visibilité « Public »** (réglage fait à la main, appui long sur la ligne du port), et il a dû taper `bash .devcontainer/demarrer.sh` dans le terminal. À vérifier : pourquoi le démarrage automatique n'a pas suffi. Port public = lien ouvert à qui le connaît : mot de passe `NICHE_PASSWORD` à poser dans les secrets Codespaces.
 
+- 02/12/2026 : sur une installation neuve (Codespace), la chaîne GTA 6 recevait le pack Humour. Cause : `NICHE_PACK=humour-fr` dans `.env.example` et un court moment sans pack au premier démarrage. Corrigé (`.env.example` sur `gta6`, pack fixé dès le début) et réparation automatique des installations touchées, testée sur une base volontairement polluée.
+
 ## 6. À faire
 
 Côté Fabrice :

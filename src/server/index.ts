@@ -878,7 +878,9 @@ const RECENTRAGE_GTA6 = "recentrage-gta6-20261117";
 async function recentrageGta6() {
   const keep = (process.env.NICHE_MY_HANDLE ?? "galeriedesconneries").replace(/^@/, "").toLowerCase();
   const before = getSettings();
-  saveSettings({ hashtags: [], keywords: [], packLoaded: "", done: [...before.done, RECENTRAGE_GTA6] });
+  // packLoaded passe tout de suite à « gta6 » : s'il restait vide pendant le chargement, un redémarrage
+  // à ce moment-là chargeait le pack par défaut du fichier .env (de l'humour) dans la chaîne GTA 6.
+  saveSettings({ hashtags: [], keywords: [], packLoaded: "gta6", done: [...before.done, RECENTRAGE_GTA6] });
   const removed = Number(db.prepare("DELETE FROM accounts WHERE lower(handle) <> ? AND followed = 1").run(keep).changes);
   db.prepare("UPDATE accounts SET channels = ? WHERE followed = 1").run(JSON.stringify([getSettings().activeChannel]));
   log(`recentrage GTA 6 : ${removed} compte(s) suivi(s) retiré(s) avec leurs vidéos, @${keep} conservé`);
@@ -951,6 +953,35 @@ function gta6SansFil() {
   log(`chaîne GTA 6 : ${n} vidéo(s) du fil varié retirée(s)`);
 }
 
+// Réparation du 02/12/2026 : sur une installation neuve, la chaîne GTA 6 avait reçu le pack Humour
+// (pack par défaut de l'ancien .env.example). On la remet d'équerre : comptes et vidéos hors pack retirés.
+const REPARATION = "reparation-gta6-20261202";
+async function reparationGta6() {
+  const s = getSettings();
+  saveSettings({ done: [...s.done, REPARATION] });
+  const gta = s.channels.find((c) => c.id === "gta-6");
+  const pack = listPacks().find((p) => p.name === "gta6");
+  if (!gta || !pack) return;
+  const wanted = new Set(pack.accounts.map((a) => a.toLowerCase()));
+  const polluted = gta.packLoaded !== "gta6" || gta.hashtags.some((h) => ["humour", "drole", "blague", "sketch"].includes(h));
+  if (!polluted) return;
+  const accounts = db.prepare("SELECT id, handle, channels FROM accounts WHERE channels LIKE '%\"gta-6\"%'").all() as { id: number; handle: string; channels: string }[];
+  let removed = 0;
+  for (const a of accounts) {
+    if (wanted.has(a.handle.toLowerCase())) continue;
+    setFollow(a.id, "gta-6", false);
+    removed++;
+  }
+  const vids = Number(db.prepare(`DELETE FROM videos WHERE channel_id = 'gta-6' AND favorite = 0 AND account_id NOT IN (SELECT id FROM accounts WHERE channels LIKE '%"gta-6"%')`).run().changes);
+  db.prepare("DELETE FROM accounts WHERE followed = 0 AND id NOT IN (SELECT DISTINCT account_id FROM videos)").run();
+  const active = getSettings().activeChannel;
+  setActiveChannel("gta-6");
+  await loadPack("gta6", log, true);
+  setActiveChannel(active);
+  log(`réparation : chaîne GTA 6 remise sur son pack, ${removed} compte(s) et ${vids} vidéo(s) hors sujet retirés`);
+  scheduleRefresh();
+}
+
 const port = Number(process.env.PORT ?? 3001);
 app.listen(port, () => {
   console.log(`[rehook] API sur http://localhost:${port}`);
@@ -965,6 +996,9 @@ app.listen(port, () => {
     } catch (e) {
       console.error("[rehook] nettoyage :", (e as Error).message);
     }
+  }
+  if (!settings.done.includes(REPARATION)) {
+    reparationGta6().catch((e) => console.error("[rehook] réparation :", (e as Error).message));
   }
   if (!settings.done.includes(SANS_FIL)) {
     try {
