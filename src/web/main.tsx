@@ -3,8 +3,11 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { App } from "./App";
 
+// Pas de service worker sur une adresse Codespaces : il intercepte les requêtes et gêne la connexion GitHub du port privé.
+const hostedDev = /\.github\.dev$/.test(location.hostname);
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  if (hostedDev) navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => {});
+  else window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }
 
 // Battement de cœur : dit au serveur qu'un onglet est ouvert (arrêt automatique du lanceur).

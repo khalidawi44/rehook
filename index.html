@@ -14,7 +14,22 @@
     <link rel="icon" type="image/svg+xml" href="/icons/rehook.svg" />
   </head>
   <body class="bg-zinc-950 text-zinc-100">
-    <div id="root"></div>
+    <div id="root"><p id="boot" style="padding:24px;font-family:system-ui;color:#9a9aa6">Chargement de Rehook…</p></div>
+    <script>
+      // Si l'interface ne démarre pas, on l'écrit à l'écran : une capture suffit pour comprendre.
+      (function () {
+        var errs = [];
+        window.addEventListener("error", function (e) {
+          errs.push((e.message || "ressource non chargée") + (e.target && e.target.src ? " : " + e.target.src : e.target && e.target.href ? " : " + e.target.href : ""));
+        }, true);
+        setTimeout(function () {
+          var b = document.getElementById("boot");
+          if (!b) return;
+          b.style.color = "#ffa3a3";
+          b.innerText = "Rehook ne s'est pas chargé.\n" + (errs.length ? errs.slice(0, 6).join("\n") : "Aucune erreur relevée : le fichier de l'interface n'est pas arrivé.") + "\n\nRecharge la page. Si ça continue, envoie une capture de cet écran.";
+        }, 9000);
+      })();
+    </script>
     <script type="module" src="/src/web/main.tsx"></script>
   </body>
 </html>

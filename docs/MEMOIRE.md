@@ -61,6 +61,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 02/12/2026 : Fabrice veut que Rehook « vive dans GitHub » pour s'en servir depuis le téléphone sans PC. Réponse : GitHub Codespaces (dossier `.devcontainer/`, lien https://codespaces.new/khalidawi44/rehook). Script de démarrage testé en local ; **le Codespace lui-même n'a jamais été lancé**, à valider par Fabrice. GitHub Pages ne convient pas : Rehook a besoin d'un serveur.
 
+- 02/12/2026 : le Codespace de Fabrice démarre (port 3001 ouvert) mais la page reste vide sur l'iPhone. Corrections poussées sans pouvoir les tester en vrai : attributs `crossorigin` retirés du HTML, pas de service worker sur les adresses `github.dev`, message d'erreur affiché à l'écran après 9 secondes. Fabrice ne peut pas taper dans le terminal depuis le téléphone : toute consigne doit se faire au doigt. Rendre le port public automatiquement a été écarté (cela contourne la protection GitHub).
+
 ## 6. À faire
 
 Côté Fabrice :
