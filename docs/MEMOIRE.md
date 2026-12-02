@@ -59,6 +59,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 02/12/2026 : Fabrice veut travailler depuis son iPhone. Mise en page téléphone refaite : en-tête compact, barre de navigation en bas (Fil, Viral, Suivis, Montage, Plus), menu « Plus » pour le reste, filtres sur une ligne, cartes sur deux colonnes, fil plein écran. Vérifié sur un écran d'iPhone 13 simulé avec des vidéos de démonstration. Accès : même Wi-Fi que le PC (QR code dans Réglages) ; hors de chez lui il faut la version hébergée (`deploy/`), jamais testée en vrai.
 
+- 02/12/2026 : Fabrice veut que Rehook « vive dans GitHub » pour s'en servir depuis le téléphone sans PC. Réponse : GitHub Codespaces (dossier `.devcontainer/`, lien https://codespaces.new/khalidawi44/rehook). Script de démarrage testé en local ; **le Codespace lui-même n'a jamais été lancé**, à valider par Fabrice. GitHub Pages ne convient pas : Rehook a besoin d'un serveur.
+
 ## 6. À faire
 
 Côté Fabrice :

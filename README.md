@@ -8,6 +8,16 @@ Rehook est un tableau de bord local (Node 22, React, SQLite) qui :
 2. **calcule pour chaque vidéo** : vues, vues par heure, croissance depuis le dernier relevé, engagement, et un verdict « Viral » ;
 3. **recrée une vidéo** d'un clic : Claude analyse la source et écrit une variante (même format, même niche, histoire différente), puis Remotion rend un MP4 vertical 1080x1920 avec accroche, scènes, sous-titres karaoké, voix off et musique.
 
+## Lancer Rehook dans GitHub, sans PC (Codespaces)
+
+Rehook peut tourner directement dans GitHub, sur une machine en ligne, et s'ouvrir depuis un téléphone.
+
+1. Ouvre https://codespaces.new/khalidawi44/rehook (connecté à ton compte GitHub) et valide « Create codespace ». La première préparation prend quelques minutes.
+2. Quand c'est prêt, onglet **Ports** en bas : la ligne « Rehook » (port 3001) donne une adresse en `app.github.dev`. C'est ton lien, à ouvrir dans Safari puis à ajouter à l'écran d'accueil.
+3. Les fois suivantes : https://github.com/codespaces, puis ouvre le codespace existant. Rehook redémarre tout seul.
+
+À savoir : l'adresse est privée par défaut (il faut être connecté à GitHub dans le navigateur). Le codespace s'endort après 30 minutes sans activité et se réveille à la réouverture ; les données restent tant qu'il n'est pas supprimé. GitHub offre un quota mensuel gratuit, au-delà c'est payant. Les clés (Anthropic, mot de passe) se mettent dans GitHub, Settings, Codespaces, Secrets, jamais dans le dépôt.
+
 ## Démarrer
 
 **Windows, en un double-clic** : `Rehook.cmd` à la racine du dépôt (clic droit → Envoyer vers → Bureau pour avoir un raccourci). Il tourne sans fenêtre : à chaque lancement il met Rehook à jour depuis GitHub, installe ce qui manque, construit l'interface, démarre le serveur en arrière-plan et ouvre http://localhost:3001 dès que l'API répond. Si Rehook tourne déjà et qu'il n'y a pas de mise à jour, il ouvre juste l'onglet. Au premier lancement il ouvre `.env` dans le Bloc-notes pour la clé Anthropic. Fermer le dernier onglet Rehook (PC ou téléphone) arrête le serveur deux minutes plus tard, sauf si un rendu est en cours ; `Arreter-Rehook.cmd` l'arrête tout de suite. Journaux : `data\lanceur.log`, `data\rehook.log`, `data\rehook.err.log`. Il faut Node.js 22 ou plus et git.
