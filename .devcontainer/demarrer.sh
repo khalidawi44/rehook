@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Démarre Rehook à chaque ouverture du Codespace (arrière-plan, journal dans data/rehook.log).
+# Le serveur tourne dans une boucle : après une mise à jour depuis l'outil (code de sortie 75), il redémarre tout seul.
 mkdir -p data
 if curl -sf http://localhost:3001/api/stats >/dev/null 2>&1; then
   echo "Rehook tourne déjà."
   exit 0
 fi
+[ -d node_modules ] || npm install --no-audit --no-fund
 [ -f dist/index.html ] || npm run build
-nohup npm start > data/rehook.log 2> data/rehook.err.log &
-for i in $(seq 1 60); do
+nohup bash -c 'while true; do npm start >> data/rehook.log 2>> data/rehook.err.log; code=$?; [ "$code" = "75" ] || break; done' > /dev/null 2>&1 &
+for i in $(seq 1 90); do
   sleep 1
   if curl -sf http://localhost:3001/api/stats >/dev/null 2>&1; then
-    echo "Rehook est lancé sur le port 3001 : onglet « Ports », clique sur l'adresse de la ligne Rehook."
+    echo "Rehook est lancé sur le port 3001 : onglet Ports, puis le globe de la ligne 3001."
     exit 0
   fi
 done

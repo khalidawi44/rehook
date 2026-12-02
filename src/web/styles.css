@@ -87,7 +87,8 @@ body {
 }
 @media (max-width: 639px) {
   .feed-box {
-    height: calc(100dvh - 215px);
+    /* écran, moins l'en-tête, le résumé, les filtres, la barre du bas et les marges de l'iPhone (encoche, barre d'accueil) */
+    height: calc(100dvh - 235px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     min-height: 0;
     border-radius: 0.75rem;
   }

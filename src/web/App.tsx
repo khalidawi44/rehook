@@ -218,7 +218,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen overflow-x-hidden pb-24 sm:pb-20">
-      <header className="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-950/90 backdrop-blur">
+      <header className="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-950/90 pt-[env(safe-area-inset-top)] backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-2 sm:flex-wrap sm:gap-4 sm:px-4 sm:py-3">
           <div className="flex items-center gap-2">
             <img src="/icons/rehook.svg" alt="" className="h-8 w-8 rounded-lg sm:h-10 sm:w-10 sm:rounded-xl" />
@@ -542,6 +542,12 @@ export const App: React.FC = () => {
                 <span className="text-2xl leading-none">⚙️</span>
                 <span className="text-center text-xs">Réglages</span>
               </button>
+              {stats?.providers.updatable ? (
+                <button onClick={() => { setShowMore(false); if (stats.update.available) startUpdate(); else checkUpdateNow(); }} disabled={checkingUpdate} className={`flex flex-col items-center gap-1 rounded-xl border p-3 ${stats.update.available ? "border-green-500 text-green-300" : "border-zinc-700"}`}>
+                  <span className="text-2xl leading-none">⬆️</span>
+                  <span className="text-center text-xs">{stats.update.available ? "Installer la mise à jour" : checkingUpdate ? "Vérification…" : "Chercher une mise à jour"}</span>
+                </button>
+              ) : null}
             </div>
             {stats && !stats.providers.anthropic ? <p className="mt-3 rounded bg-amber-500/15 p-2 text-xs text-amber-300">Clé Anthropic absente : la recréation et les idées ne marcheront pas.</p> : null}
           </div>
