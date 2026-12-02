@@ -67,6 +67,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 02/12/2026 : sur le vrai iPhone (appli ajoutée à l'écran d'accueil), l'en-tête passait sous l'encoche et les boutons du haut étaient inaccessibles ; le bas du fil passait sous la barre de navigation. Corrigé avec les marges de sécurité de l'iPhone. Bouton « Chercher une mise à jour » ajouté au menu Plus ; dans un Codespace, Rehook redémarre seul après une mise à jour. Non testé sur un vrai iPhone.
 
+- 02/12/2026, confirmé par Fabrice : sur iPhone, Rehook dans Codespaces ne s'affiche qu'avec le **port 3001 en visibilité « Public »** (réglage fait à la main, appui long sur la ligne du port), et il a dû taper `bash .devcontainer/demarrer.sh` dans le terminal. À vérifier : pourquoi le démarrage automatique n'a pas suffi. Port public = lien ouvert à qui le connaît : mot de passe `NICHE_PASSWORD` à poser dans les secrets Codespaces.
+
 ## 6. À faire
 
 Côté Fabrice :
