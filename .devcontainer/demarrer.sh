@@ -7,13 +7,15 @@ if curl -sf http://localhost:3001/api/stats >/dev/null 2>&1; then
   exit 0
 fi
 # Mise à jour à chaque démarrage : arrêter puis rouvrir le Codespace suffit pour avoir la dernière version.
-avant=$(git rev-parse HEAD 2>/dev/null)
-git pull --ff-only -q origin main 2>/dev/null || echo "Mise à jour impossible pour l'instant, on garde la version actuelle."
-apres=$(git rev-parse HEAD 2>/dev/null)
-if [ "$avant" != "$apres" ]; then
-  echo "Nouvelle version récupérée : installation et construction."
+git pull --ff-only -q origin main 2>/dev/null || echo "Récupération de la dernière version impossible pour l'instant, on garde l'actuelle."
+# L'interface est reconstruite dès qu'elle ne correspond plus au code présent (marqueur dans dist),
+# que le code ait été récupéré ici ou par le bouton de synchronisation de l'éditeur.
+version=$(git rev-parse HEAD 2>/dev/null)
+construit=$(cat dist/.rehook-build 2>/dev/null)
+if [ -n "$version" ] && [ "$version" != "$construit" ]; then
+  echo "Nouvelle version : installation et construction (deux à trois minutes)."
   npm install --no-audit --no-fund
-  npm run build
+  npm run build && echo "$version" > dist/.rehook-build
 fi
 [ -d node_modules ] || npm install --no-audit --no-fund
 [ -f dist/index.html ] || npm run build

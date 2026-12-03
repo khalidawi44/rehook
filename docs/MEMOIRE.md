@@ -79,6 +79,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 03/12/2026 : capture de Fabrice, l'en-tête est bien dégagé sous l'heure sur l'iPhone. Le bouton de mise à jour manquait dans le menu Plus du Codespace (les mises à jour y étaient désactivées par `NICHE_BEHIND_PROXY=1`). Corrigé, et le Codespace se met maintenant à jour tout seul à chaque démarrage (arrêter puis rouvrir suffit).
 
+- 03/12/2026 : **Fabrice ne veut plus supprimer ni recréer de Codespace.** Mise à jour d'un Codespace existant sans terminal : bouton de synchronisation ↻ à côté de « main » en bas de l'éditeur, puis arrêter et rouvrir le Codespace (le script de démarrage reconstruit l'interface quand le code a changé). La clé Anthropic de son PC (`E:\REHOOK\.env`) n'existe pas dans le Codespace : à ajouter comme secret Codespaces `ANTHROPIC_API_KEY`. Fabrice ne l'a jamais donnée dans la conversation et ne doit pas le faire.
+
 ## 6. À faire
 
 Côté Fabrice :
