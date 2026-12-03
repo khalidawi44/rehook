@@ -99,9 +99,28 @@ export async function applyUpdate(): Promise<void> {
   }
 }
 
-/** Vérification périodique (toutes les 30 min) quand le lanceur est utilisé. */
-export function scheduleUpdateChecks() {
+/** Mise à jour automatique : activée par défaut, `NICHE_AUTO_UPDATE=0` dans .env pour la couper. */
+export function autoUpdateEnabled(): boolean {
+  return updatable() && process.env.NICHE_AUTO_UPDATE !== "0";
+}
+
+/**
+ * Vérification toutes les 5 minutes. Si une nouvelle version existe et que rien n'est en cours
+ * (rendu, export, relevé), elle s'installe toute seule et Rehook redémarre.
+ */
+export function scheduleUpdateChecks(isBusy: () => boolean = () => false) {
   if (!updatable()) return;
-  setTimeout(() => checkUpdate().catch(() => {}), 20_000).unref();
-  setInterval(() => checkUpdate().catch(() => {}), 30 * 60_000).unref();
+  const tick = async () => {
+    try {
+      await checkUpdate();
+      if (updateState.available && autoUpdateEnabled() && updateState.phase === "idle" && !isBusy()) {
+        console.log("[rehook] nouvelle version : mise à jour automatique");
+        await applyUpdate();
+      }
+    } catch {
+      // hors ligne ou dépôt indisponible : on réessaiera
+    }
+  };
+  setTimeout(tick, 20_000).unref();
+  setInterval(tick, 5 * 60_000).unref();
 }

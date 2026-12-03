@@ -17,7 +17,7 @@ export function autoExitEnabled() {
   return process.env.NICHE_AUTO_EXIT === "1";
 }
 
-function busy(): boolean {
+export function busy(): boolean {
   const running = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'running'").get() as { n: number }).n;
   return running > 0 || listMontages().some((m) => m.status === "running") || runState.running;
 }

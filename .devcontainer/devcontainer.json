@@ -8,7 +8,8 @@
   "containerEnv": {
     "PORT": "3001",
     "NICHE_BEHIND_PROXY": "1",
-    "NICHE_NO_DEMO": "1"
+    "NICHE_NO_DEMO": "1",
+    "NICHE_AUTO_UPDATE": "1"
   },
   "postCreateCommand": "bash .devcontainer/installer.sh",
   "postStartCommand": "bash .devcontainer/demarrer.sh",

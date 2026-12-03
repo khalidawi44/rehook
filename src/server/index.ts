@@ -49,7 +49,7 @@ import { imageProvider } from "./recreate/images.js";
 import { voiceProvider } from "./recreate/voice.js";
 import { COVERS_DIR, PUBLIC_DIR, RENDERS_DIR, ROOT } from "./paths.js";
 import { authEnabled, installAuth } from "./auth.js";
-import { autoExitEnabled, installLifecycle } from "./lifecycle.js";
+import { autoExitEnabled, busy, installLifecycle } from "./lifecycle.js";
 import { applyUpdate, checkUpdate, scheduleUpdateChecks, updatable, updateState } from "./update.js";
 import { generateTexts, getPublication, listPublications, postizChannels, postizEnabled, postizPublish, resolvePublishSource, savePublication, TextsSchema, type Publication, type PublishSource } from "./publish.js";
 
@@ -1014,7 +1014,7 @@ app.listen(port, () => {
   const pack = process.env.NICHE_PACK ?? "gta6";
   const settings = getSettings();
   scheduleRefresh();
-  scheduleUpdateChecks();
+  scheduleUpdateChecks(busy);
   if (settings.done.includes(RECENTRAGE) && !settings.done.includes(NETTOYAGE)) {
     try {
       nettoyage();

@@ -88,6 +88,11 @@ export const App: React.FC = () => {
       setCheckingUpdate(false);
     }
   };
+  // Mise à jour automatique lancée par le serveur : on affiche le suivi, la page se rechargera toute seule.
+  useEffect(() => {
+    const ph = stats?.update.phase;
+    if (!updating && (ph === "updating" || ph === "restarting")) setUpdating({ log: [], phase: ph, error: null });
+  }, [stats?.update.phase, updating]);
   // Pendant une mise à jour : suivre le journal, puis attendre le retour du serveur et recharger.
   useEffect(() => {
     if (!updating) return;

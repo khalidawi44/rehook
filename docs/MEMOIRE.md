@@ -81,6 +81,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 03/12/2026 : **Fabrice ne veut plus supprimer ni recréer de Codespace.** Mise à jour d'un Codespace existant sans terminal : bouton de synchronisation ↻ à côté de « main » en bas de l'éditeur, puis arrêter et rouvrir le Codespace (le script de démarrage reconstruit l'interface quand le code a changé). La clé Anthropic de son PC (`E:\REHOOK\.env`) n'existe pas dans le Codespace : à ajouter comme secret Codespaces `ANTHROPIC_API_KEY`. Fabrice ne l'a jamais donnée dans la conversation et ne doit pas le faire.
 
+- 03/12/2026 : **mise à jour automatique demandée par Fabrice**, « comme pour tous mes repos ». Rehook vérifie le dépôt toutes les 5 minutes et installe seul toute nouvelle version (sauf pendant un rendu, un export ou un relevé), puis redémarre ; la page ouverte affiche le suivi et se recharge. Vaut pour le PC et le Codespace. Coupure possible avec `NICHE_AUTO_UPDATE=0`. Limite : je n'ai aucun accès à ses Codespaces (l'API GitHub de cette session est limitée aux dépôts), donc un Codespace créé avant cette version doit recevoir une dernière synchronisation à la main. Clés et secrets : toujours posés par Fabrice lui-même.
+
 ## 6. À faire
 
 Côté Fabrice :
