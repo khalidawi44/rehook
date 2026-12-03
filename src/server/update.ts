@@ -8,7 +8,8 @@ import { promisify } from "node:util";
 import { ROOT } from "./paths.js";
 
 const execP = promisify(exec);
-const REPO = path.resolve(ROOT, "..");
+// Le dépôt git est le dossier de Rehook lui-même (à l'époque où l'outil était un sous-dossier, c'était le parent).
+const REPO = fs.existsSync(path.join(ROOT, ".git")) ? ROOT : path.resolve(ROOT, "..");
 
 export type UpdateState = { phase: "idle" | "checking" | "updating" | "restarting" | "error"; log: string[]; available: boolean; current: string; remote: string; branch: string; changes: string[]; checkedAt: number | null; error: string | null };
 
