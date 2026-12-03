@@ -6,6 +6,15 @@ if curl -sf http://localhost:3001/api/stats >/dev/null 2>&1; then
   echo "Rehook tourne déjà."
   exit 0
 fi
+# Mise à jour à chaque démarrage : arrêter puis rouvrir le Codespace suffit pour avoir la dernière version.
+avant=$(git rev-parse HEAD 2>/dev/null)
+git pull --ff-only -q origin main 2>/dev/null || echo "Mise à jour impossible pour l'instant, on garde la version actuelle."
+apres=$(git rev-parse HEAD 2>/dev/null)
+if [ "$avant" != "$apres" ]; then
+  echo "Nouvelle version récupérée : installation et construction."
+  npm install --no-audit --no-fund
+  npm run build
+fi
 [ -d node_modules ] || npm install --no-audit --no-fund
 [ -f dist/index.html ] || npm run build
 # setsid détache vraiment le serveur : sans lui, Codespaces le tue quand la commande de démarrage se termine.

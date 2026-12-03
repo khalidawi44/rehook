@@ -77,6 +77,8 @@ Dernière mise à jour : 17 novembre 2026.
 - 03/12/2026 : **YouTube ajouté** (`src/server/providers/youtube.ts`). Source : flux officiel de chaque chaîne suivie (RSS, sans clé, sans navigateur), 15 dernières vidéos avec vues. Chaînes vérifiées le 03/12/2026 et mises dans le pack GTA 6 : Rockstar Games (UC6VcWc1rAoWdBCM0JxrRQ3A), GTA Series Videos (UCuWcjpKbIDAbZfHoru1toFg), IGN, PlayStation, Xbox, jeuxvideo.com. Filtre par sujet (`topic` de la chaîne) : une chaîne YouTube généraliste ne donne que ses vidéos GTA. Testé en vrai ici : 36 vidéos GTA relevées. Suivre une chaîne : coller son lien YouTube dans l'onglet Comptes. Limites : pas de téléchargement ni de montage pour une vidéo YouTube (lecture intégrée et recréation seulement), pas de veille minute par minute (les vues se mettent à jour à chaque découverte).
 - TikTok : la découverte ne ramène toujours rien chez Fabrice, cause non établie. Instagram, Snapchat, X : pas de flux public, non faisable sans compte connecté ou service payant.
 
+- 03/12/2026 : capture de Fabrice, l'en-tête est bien dégagé sous l'heure sur l'iPhone. Le bouton de mise à jour manquait dans le menu Plus du Codespace (les mises à jour y étaient désactivées par `NICHE_BEHIND_PROXY=1`). Corrigé, et le Codespace se met maintenant à jour tout seul à chaque démarrage (arrêter puis rouvrir suffit).
+
 ## 6. À faire
 
 Côté Fabrice :

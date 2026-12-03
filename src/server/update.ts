@@ -26,7 +26,9 @@ async function run(cmd: string, cwd = REPO): Promise<string> {
 }
 
 export function updatable(): boolean {
-  return fs.existsSync(path.join(REPO, ".git")) && process.env.NICHE_BEHIND_PROXY !== "1";
+  // Derrière un serveur Docker, c'est une tâche planifiée qui met à jour. Dans un Codespace, c'est le bouton de l'outil.
+  const hosted = process.env.NICHE_BEHIND_PROXY === "1" && process.env.CODESPACES !== "true";
+  return fs.existsSync(path.join(REPO, ".git")) && !hosted;
 }
 
 export async function checkUpdate(): Promise<UpdateState> {
