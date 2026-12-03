@@ -71,6 +71,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 02/12/2026 : sur une installation neuve (Codespace), la chaîne GTA 6 recevait le pack Humour. Cause : `NICHE_PACK=humour-fr` dans `.env.example` et un court moment sans pack au premier démarrage. Corrigé (`.env.example` sur `gta6`, pack fixé dès le début) et réparation automatique des installations touchées, testée sur une base volontairement polluée.
 
+- 03/12/2026 : page blanche chez Fabrice après la mise à jour dans le Codespace. Cause la plus probable : le serveur n'était plus lancé (le démarrage automatique ne tenait pas, il fallait taper la commande). Démarrage rendu plus solide : serveur détaché (`setsid`), relancé à chaque ouverture du Codespace (`postAttachCommand`) et à l'ouverture du dossier (`.vscode/tasks.json`). Demande un nouveau Codespace. Non vérifié en vrai.
+
 ## 6. À faire
 
 Côté Fabrice :

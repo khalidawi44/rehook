@@ -1,7 +1,10 @@
 {
   "name": "Rehook",
   "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
-  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "8gb"
+  },
   "containerEnv": {
     "PORT": "3001",
     "NICHE_BEHIND_PROXY": "1",
@@ -9,12 +12,23 @@
   },
   "postCreateCommand": "bash .devcontainer/installer.sh",
   "postStartCommand": "bash .devcontainer/demarrer.sh",
-  "forwardPorts": [3001],
+  "forwardPorts": [
+    3001
+  ],
   "portsAttributes": {
-    "3001": { "label": "Rehook", "onAutoForward": "openBrowser", "protocol": "http" }
+    "3001": {
+      "label": "Rehook",
+      "onAutoForward": "openBrowser",
+      "protocol": "http"
+    }
   },
   "secrets": {
-    "ANTHROPIC_API_KEY": { "description": "Clé Anthropic : recréation et idées de vidéos (optionnel pour démarrer)." },
-    "NICHE_PASSWORD": { "description": "Mot de passe d'accès à Rehook, à mettre si tu rends le lien public." }
-  }
+    "ANTHROPIC_API_KEY": {
+      "description": "Clé Anthropic : recréation et idées de vidéos (optionnel pour démarrer)."
+    },
+    "NICHE_PASSWORD": {
+      "description": "Mot de passe d'accès à Rehook, à mettre si tu rends le lien public."
+    }
+  },
+  "postAttachCommand": "bash .devcontainer/demarrer.sh"
 }

@@ -8,7 +8,9 @@ if curl -sf http://localhost:3001/api/stats >/dev/null 2>&1; then
 fi
 [ -d node_modules ] || npm install --no-audit --no-fund
 [ -f dist/index.html ] || npm run build
-nohup bash -c 'while true; do npm start >> data/rehook.log 2>> data/rehook.err.log; code=$?; [ "$code" = "75" ] || break; done' > /dev/null 2>&1 &
+# setsid détache vraiment le serveur : sans lui, Codespaces le tue quand la commande de démarrage se termine.
+setsid nohup bash -c 'while true; do npm start >> data/rehook.log 2>> data/rehook.err.log; code=$?; [ "$code" = "75" ] || break; done' > /dev/null 2>&1 < /dev/null &
+disown 2>/dev/null || true
 for i in $(seq 1 90); do
   sleep 1
   if curl -sf http://localhost:3001/api/stats >/dev/null 2>&1; then
