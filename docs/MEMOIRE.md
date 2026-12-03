@@ -83,6 +83,8 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 03/12/2026 : **mise à jour automatique demandée par Fabrice**, « comme pour tous mes repos ». Rehook vérifie le dépôt toutes les 5 minutes et installe seul toute nouvelle version (sauf pendant un rendu, un export ou un relevé), puis redémarre ; la page ouverte affiche le suivi et se recharge. Vaut pour le PC et le Codespace. Coupure possible avec `NICHE_AUTO_UPDATE=0`. Limite : je n'ai aucun accès à ses Codespaces (l'API GitHub de cette session est limitée aux dépôts), donc un Codespace créé avant cette version doit recevoir une dernière synchronisation à la main. Clés et secrets : toujours posés par Fabrice lui-même.
 
+- 03/12/2026 : cause trouvée du bouton de mise à jour absent partout (PC et Codespace) depuis le déménagement dans le dépôt `rehook` : le code cherchait le dépôt git dans le dossier parent, reste de l'époque où l'outil était un sous-dossier. Corrigé. Mise à jour automatique testée de bout en bout sur une copie locale avec une fausse nouvelle version : détection, installation, redémarrage en moins d'une minute.
+
 ## 6. À faire
 
 Côté Fabrice :
