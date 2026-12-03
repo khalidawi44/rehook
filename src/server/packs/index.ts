@@ -3,14 +3,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getSettings, saveSettings, setFollow, upsertAccount } from "../db.js";
+import { db, getSettings, saveSettings, setFollow, upsertAccount } from "../db.js";
 import { fetchTikTokProfile } from "../providers/tiktok-page.js";
 import { importUrls } from "../collector.js";
 import { removeDemo } from "../providers/demo.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-export type Pack = { name: string; title: string; description: string; accounts: string[]; hashtags: string[]; keywords?: string[]; videos: string[] };
+export type Pack = { name: string; title: string; description: string; accounts: string[]; youtube?: { handle: string; channelId: string; title: string }[]; topic?: string[]; hashtags: string[]; keywords?: string[]; videos: string[] };
 
 const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim().toLowerCase()).filter(Boolean))];
 
@@ -46,9 +46,17 @@ export async function loadPack(name: string, log: (l: string) => void, replace =
     accounts++;
     await sleep(700);
   }
+  // Chaînes YouTube du pack (identifiants vérifiés, pas d'appel réseau nécessaire).
+  for (const yt of pack.youtube ?? []) {
+    const acc = upsertAccount({ handle: yt.handle, nickname: yt.title }, "youtube");
+    db.prepare("UPDATE accounts SET external_id = ? WHERE id = ?").run(yt.channelId, acc.id);
+    setFollow(acc.id, before.activeChannel, true);
+    accounts++;
+  }
   saveSettings({
     hashtags: replace ? uniq(pack.hashtags) : uniq([...before.hashtags, ...pack.hashtags]),
     keywords: replace ? uniq(pack.keywords ?? []) : uniq([...before.keywords, ...(pack.keywords ?? [])]),
+    topic: pack.topic ?? (replace ? [] : before.topic ?? []),
     packLoaded: replace || !before.packLoaded ? name : uniq([...before.packLoaded.split(","), name]).join(","),
   });
   const r = await importUrls(pack.videos);

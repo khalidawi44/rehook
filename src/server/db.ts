@@ -118,6 +118,7 @@ export type AccountRow = {
   created_at: number;
   updated_at: number;
   channels: string;
+  external_id: string | null;
 };
 
 export type VideoRow = {
@@ -149,6 +150,7 @@ for (const [table, col, def] of [
   ["videos", "category", "TEXT"],
   ["videos", "seen_at", "INTEGER"],
   ["videos", "channel_id", "TEXT"],
+  ["accounts", "external_id", "TEXT"],
   ["accounts", "channels", "TEXT NOT NULL DEFAULT '[]'"],
 ] as const) {
   try {
@@ -187,7 +189,7 @@ export type JobRow = {
 // ---- Réglages -------------------------------------------------------------
 
 /** Une chaîne = un espace de travail : ses hashtags, ses recherches, ses comptes suivis, son pack. */
-export type Channel = { id: string; name: string; hashtags: string[]; keywords: string[]; packLoaded: string; createdAt: number };
+export type Channel = { id: string; name: string; hashtags: string[]; keywords: string[]; packLoaded: string; createdAt: number; /** Mots du sujet : sur les chaînes YouTube généralistes, seules les vidéos qui en contiennent un sont gardées. */ topic?: string[] };
 
 export type Settings = {
   /** Chaînes (au moins une) et chaîne active. hashtags, keywords et packLoaded ci-dessous sont ceux de la chaîne active. */
@@ -195,6 +197,8 @@ export type Settings = {
   activeChannel: string;
   hashtags: string[];
   keywords: string[];
+  /** Sujet de la chaîne active (voir Channel.topic). */
+  topic?: string[];
   viralMinViews: number;
   viralMinViewsPerHour: number;
   viralOutlierFactor: number;
@@ -276,6 +280,7 @@ export function getSettings(): Settings {
   s.hashtags = active.hashtags;
   s.keywords = active.keywords;
   s.packLoaded = active.packLoaded;
+  s.topic = active.topic ?? [];
   return s;
 }
 
@@ -292,6 +297,7 @@ export function saveSettings(patch: Partial<Settings>): Settings {
     if (patch.hashtags) active.hashtags = patch.hashtags;
     if (patch.keywords) active.keywords = patch.keywords;
     if (patch.packLoaded !== undefined) active.packLoaded = patch.packLoaded;
+    if (patch.topic) active.topic = patch.topic;
   }
   writeSettings(next);
   return getSettings();
@@ -382,10 +388,17 @@ export function setFollow(accountId: number, channelId: string, on: boolean): vo
 }
 
 /** Pseudos suivis par une chaîne. */
-export function followedHandles(channelId: string): string[] {
-  return (db.prepare("SELECT handle, channels FROM accounts WHERE followed = 1").all() as { handle: string; channels: string }[])
+export function followedHandles(channelId: string, platform = "tiktok"): string[] {
+  return (db.prepare("SELECT handle, channels FROM accounts WHERE followed = 1 AND platform = ?").all(platform) as { handle: string; channels: string }[])
     .filter((a) => parseChannels(a.channels).includes(channelId))
     .map((a) => a.handle);
+}
+
+/** Chaînes YouTube suivies par une chaîne Rehook. */
+export function followedYouTube(channelId: string): { id: number; handle: string; nickname: string | null; external_id: string | null }[] {
+  return (db.prepare("SELECT id, handle, nickname, external_id, channels FROM accounts WHERE followed = 1 AND platform = 'youtube'").all() as { id: number; handle: string; nickname: string | null; external_id: string | null; channels: string }[]).filter((a) =>
+    parseChannels(a.channels).includes(channelId),
+  );
 }
 
 // ---- Upserts utilisés par les collecteurs ---------------------------------
@@ -409,6 +422,8 @@ export type CollectedVideo = {
   region?: string | null;
   music?: string | null;
   source: string;
+  /** Plateforme d'origine (tiktok par défaut, youtube). */
+  platform?: string;
   /** Catégorie TikTok (page Explorer) : Danse, Comédie, Beauté… */
   category?: string | null;
   account: CollectedAccount;
@@ -431,7 +446,8 @@ export function upsertAccount(a: CollectedAccount, platform = "tiktok"): Account
   return db.prepare("SELECT * FROM accounts WHERE platform = ? AND handle = ?").get(platform, handle) as AccountRow;
 }
 
-export function upsertVideo(v: CollectedVideo, platform = "tiktok"): { video: VideoRow; isNew: boolean } {
+export function upsertVideo(v: CollectedVideo, platformArg = "tiktok"): { video: VideoRow; isNew: boolean } {
+  const platform = v.platform ?? platformArg;
   const account = upsertAccount(v.account, platform);
   const t = now();
   const existing = db

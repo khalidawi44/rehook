@@ -140,7 +140,18 @@ export const FeedPanel: React.FC<{
           const near = Math.abs(i - current) <= 1;
           return (
             <section key={c.id} className="relative flex h-full w-full snap-start items-center justify-center bg-black">
-              {near && !failed[c.id] ? (
+              {c.platform === "youtube" ? (
+                active ? (
+                  <iframe
+                    src={`https://www.youtube-nocookie.com/embed/${c.externalId}?autoplay=1&playsinline=1&rel=0&mute=${muted ? 1 : 0}`}
+                    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                    className="h-full w-full bg-black"
+                    title={c.caption}
+                  />
+                ) : (
+                  <img src={c.cover ?? ""} alt="" className="h-full w-full object-contain opacity-80" />
+                )
+              ) : near && !failed[c.id] ? (
                 <video
                   src={`/api/videos/${c.id}/media`}
                   poster={c.cover ?? undefined}
@@ -176,10 +187,10 @@ export const FeedPanel: React.FC<{
                 <Btn onClick={() => save(c)} icon={c.favorite ? "💾" : "🔖"} label={c.favorite ? "Enregistrée" : "Enregistrer"} active={c.favorite} title="Garder pour plus tard" />
                 <Btn onClick={() => follow(c)} icon={c.account.followed ? "✓" : "➕"} label={c.account.followed ? "Suivi" : "Suivre"} active={c.account.followed} title={`Suivre @${c.account.handle}`} />
                 <Btn onClick={() => onRecreate(c)} icon="↻" label="Recréer" />
-                <Btn onClick={() => { sendToMontage({ source: { kind: "video", id: String(c.id) }, name: `@${c.account.handle} : ${c.caption.slice(0, 60)}`, url: `/api/videos/${c.id}/media`, durationS: c.durationS }); notify("Envoyée au montage."); }} icon="✂️" label="Montage" />
-                <Btn onClick={() => { const a = document.createElement("a"); a.href = `/api/videos/${c.id}/media?download=1`; a.download = ""; a.click(); notify("Téléchargement lancé : importe le fichier dans CapCut."); }} icon="⬇" label="CapCut" title="Télécharger pour CapCut" />
+                {c.platform !== "youtube" ? <Btn onClick={() => { sendToMontage({ source: { kind: "video", id: String(c.id) }, name: `@${c.account.handle} : ${c.caption.slice(0, 60)}`, url: `/api/videos/${c.id}/media`, durationS: c.durationS }); notify("Envoyée au montage."); }} icon="✂️" label="Montage" /> : null}
+                {c.platform !== "youtube" ? <Btn onClick={() => { const a = document.createElement("a"); a.href = `/api/videos/${c.id}/media?download=1`; a.download = ""; a.click(); notify("Téléchargement lancé : importe le fichier dans CapCut."); }} icon="⬇" label="CapCut" title="Télécharger pour CapCut" /> : null}
                 <Btn onClick={() => onOpen(c)} icon="📄" label="Fiche" />
-                <Btn onClick={() => window.open(c.url, "_blank")} icon="↗" label="TikTok" />
+                <Btn onClick={() => window.open(c.url, "_blank")} icon="↗" label={c.platform === "youtube" ? "YouTube" : "TikTok"} />
               </div>
             </section>
           );

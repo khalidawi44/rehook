@@ -2,7 +2,8 @@
 // - Découverte (toutes les N minutes) : comptes suivis, hashtags, mots-clés.
 // - Veille (toutes les 2 minutes par défaut) : relecture des compteurs des
 //   vidéos récentes, détection « ça explose », alertes.
-import { db, followedHandles, getSettings, now, upsertVideo, type CollectedVideo, type VideoRow } from "./db.js";
+import { db, followedHandles, followedYouTube, getSettings, now, upsertVideo, type CollectedVideo, type VideoRow } from "./db.js";
+import { fetchYouTubeFeed, resolveYouTubeChannel } from "./providers/youtube.js";
 import { cacheCover } from "./covers.js";
 import { detectAlert } from "./alerts.js";
 import { fetchTikTokVideo } from "./providers/tiktok-page.js";
@@ -51,6 +52,28 @@ async function discover(): Promise<CollectedVideo[]> {
   const mode = discoveryMode();
   const per = settings.videosPerSource;
   const out: CollectedVideo[] = [];
+  // YouTube d'abord : flux officiel de chaque chaîne suivie, sans navigateur, donc fiable partout.
+  for (const yt of followedYouTube(settings.activeChannel)) {
+    runState.step = `YouTube ${yt.nickname ?? yt.handle}`;
+    try {
+      let channelId = yt.external_id;
+      if (!channelId) {
+        channelId = (await resolveYouTubeChannel(yt.handle)).channelId;
+        db.prepare("UPDATE accounts SET external_id = ? WHERE id = ?").run(channelId, yt.id);
+      }
+      const all = await fetchYouTubeFeed(channelId, yt.handle, yt.nickname);
+      // Chaîne à sujet (ex. GTA 6) : une chaîne YouTube généraliste ne donne que ses vidéos sur le sujet.
+      // Une chaîne dont le nom porte déjà le sujet (Rockstar Games, GTA Series Videos) est gardée en entier.
+      const topic = (settings.topic ?? []).map((t) => t.toLowerCase());
+      const dedicated = topic.some((t) => `${yt.handle} ${yt.nickname ?? ""}`.toLowerCase().includes(t));
+      const vids = !topic.length || dedicated ? all : all.filter((v) => topic.some((t) => `${v.caption} ${v.hashtags.join(" ")}`.toLowerCase().includes(t)));
+      log(`YouTube ${yt.nickname ?? yt.handle} : ${vids.length} vidéo(s)${vids.length < all.length ? ` sur le sujet (${all.length} dans le flux)` : ""}`);
+      out.push(...vids);
+    } catch (e) {
+      log(`YouTube ${yt.handle} : ${(e as Error).message}`);
+    }
+    await sleep(400);
+  }
   if (mode === "none") {
     log("découverte désactivée (NICHE_DISCOVERY=none)");
     return out;
@@ -117,7 +140,7 @@ async function refreshStats(maxVideos: number, delayMs: number): Promise<{ ok: n
   const rows = db
     .prepare(
       `SELECT v.* FROM videos v
-       WHERE v.source <> 'demo' AND (v.posted_at IS NULL OR v.posted_at >= ?)
+       WHERE v.source <> 'demo' AND v.platform = 'tiktok' AND (v.posted_at IS NULL OR v.posted_at >= ?)
        ORDER BY v.last_seen_at ASC LIMIT ?`,
     )
     .all(since, maxVideos) as VideoRow[];

@@ -77,7 +77,7 @@ export const AccountsPanel: React.FC<{ notify: (m: string) => void; onChanged: (
           value={handle}
           onChange={(e) => setHandle(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && add()}
-          placeholder="@pseudo TikTok à suivre"
+          placeholder="@pseudo TikTok, ou lien d'une chaîne YouTube"
           className={inputCls + " max-w-sm"}
         />
         <button onClick={add} disabled={busy} className="rounded-lg bg-green-500 px-4 py-2 text-sm font-semibold text-black hover:bg-green-400 disabled:opacity-50">
@@ -119,9 +119,10 @@ export const AccountsPanel: React.FC<{ notify: (m: string) => void; onChanged: (
                   <div className="flex items-center gap-2">
                     {a.avatar_url ? <img src={a.avatar_url} alt="" className="h-7 w-7 rounded-full object-cover" /> : <span className="grid h-7 w-7 place-items-center rounded-full bg-zinc-700 text-xs">{a.handle[0]?.toUpperCase()}</span>}
                     <div>
-                      <a href={`https://www.tiktok.com/@${a.handle}`} target="_blank" rel="noreferrer" className="font-medium hover:underline">
+                      <a href={a.platform === "youtube" ? `https://www.youtube.com/@${a.handle}` : `https://www.tiktok.com/@${a.handle}`} target="_blank" rel="noreferrer" className="font-medium hover:underline">
                         @{a.handle}
                       </a>
+                      <span className={`ml-2 rounded px-1.5 py-0.5 text-[10px] ${a.platform === "youtube" ? "bg-red-500/20 text-red-300" : "bg-zinc-700 text-zinc-300"}`}>{a.platform === "youtube" ? "YouTube" : "TikTok"}</span>
                       {a.nickname ? <div className="text-xs text-zinc-500">{a.nickname}</div> : null}
                     </div>
                   </div>

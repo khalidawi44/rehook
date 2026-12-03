@@ -281,6 +281,7 @@ export function listCards(q: ListQuery): VideoCard[] {
       region: r.a_region as string | null,
       followed: r.a_followed as number,
       channels: (r.a_channels as string) ?? "[]",
+      external_id: null,
       created_at: r.a_created_at as number,
       updated_at: r.a_updated_at as number,
     };

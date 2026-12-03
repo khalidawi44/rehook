@@ -40,7 +40,16 @@ export const VideoModal: React.FC<{
     <Modal title={`@${card.account.handle}`} onClose={onClose} wide>
       <div className="grid gap-5 md:grid-cols-[260px_1fr]">
         <div>
-          {card.source !== "demo" && !playerError ? (
+          {card.platform === "youtube" ? (
+            <iframe
+              key={card.id}
+              src={`https://www.youtube-nocookie.com/embed/${card.externalId}?autoplay=1&playsinline=1&rel=0`}
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+              allowFullScreen
+              className="aspect-[9/16] w-full rounded-xl bg-black"
+              title={card.caption}
+            />
+          ) : card.source !== "demo" && !playerError ? (
             <video
               key={card.id}
               src={`/api/videos/${card.id}/media`}
@@ -58,7 +67,7 @@ export const VideoModal: React.FC<{
           {playerError ? <p className="mt-2 text-xs text-zinc-500">Lecture impossible ici (TikTok n'a pas fourni le fichier). Le lien ci-dessous ouvre la vidéo sur TikTok.</p> : null}
           {!playerError && card.source !== "demo" ? <p className="mt-1 text-center text-xs text-zinc-500">Vidéo d'origine, sans les sous-titres du lecteur TikTok</p> : null}
           <a href={card.url} target="_blank" rel="noreferrer" className="mt-3 block rounded-lg border border-zinc-700 px-3 py-2 text-center text-sm hover:bg-zinc-800">
-            Ouvrir sur TikTok ↗
+            {card.platform === "youtube" ? "Ouvrir sur YouTube" : "Ouvrir sur TikTok"} ↗
           </a>
         </div>
         <div className="space-y-4 text-sm">
@@ -92,6 +101,8 @@ export const VideoModal: React.FC<{
             <button onClick={onRecreate} className="rounded-xl bg-green-500 px-4 py-2 font-semibold text-black hover:bg-green-400">
               ↻ Recréer cette vidéo
             </button>
+            {card.platform !== "youtube" ? (
+              <>
             <button
               onClick={() => {
                 sendToMontage({ source: { kind: "video", id: String(card.id) }, name: `@${card.account.handle} : ${card.caption.slice(0, 60)}`, url: `/api/videos/${card.id}/media`, durationS: card.durationS });
@@ -104,6 +115,10 @@ export const VideoModal: React.FC<{
             <a href={`/api/videos/${card.id}/media?download=1`} download className="rounded-xl border border-zinc-700 px-4 py-2 hover:bg-zinc-800" title="Télécharge la vidéo d'origine, à importer dans CapCut ou l'éditeur TikTok">
               ⬇ Télécharger pour CapCut
             </a>
+              </>
+            ) : (
+              <span className="self-center text-xs text-zinc-500">Vidéo YouTube : lecture et recréation seulement, pas de téléchargement.</span>
+            )}
             <button onClick={onFavorite} className="rounded-xl border border-zinc-700 px-4 py-2 hover:bg-zinc-800">
               {card.favorite ? "★ Favori" : "☆ Mettre en favori"}
             </button>

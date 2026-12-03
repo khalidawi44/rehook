@@ -41,6 +41,7 @@ import { deleteProject, getProject, listProjects, saveProject } from "./projects
 import { speechSegments, thumbStrip, waveImage } from "./tools/media-analysis.js";
 import { translateCues } from "./translate.js";
 import { trends } from "./trends.js";
+import { resolveYouTubeChannel } from "./providers/youtube.js";
 import { generateIdeas, lastIdeas } from "./ideas.js";
 import { listReminders } from "./reminders.js";
 import { postizAnalytics } from "./publish.js";
@@ -214,7 +215,16 @@ app.get("/api/accounts", (_req, res) => {
 app.post(
   "/api/accounts",
   asyncRoute(async (req, res) => {
-    const handle = String(req.body?.handle ?? "").replace(/^@/, "").trim();
+    const raw = String(req.body?.handle ?? "").trim();
+    // Chaîne YouTube : un lien youtube.com, ou « yt:pseudo ».
+    if (/youtube\.com|youtu\.be|^yt:|^youtube:/i.test(raw)) {
+      const ch = await resolveYouTubeChannel(raw.replace(/^(yt|youtube):/i, ""));
+      const acc = upsertAccount({ handle: ch.handle, nickname: ch.title, avatarUrl: ch.avatarUrl }, "youtube");
+      db.prepare("UPDATE accounts SET external_id = ? WHERE id = ?").run(ch.channelId, acc.id);
+      setFollow(acc.id, getSettings().activeChannel, true);
+      return void res.json({ ...acc, followed: 1 });
+    }
+    const handle = raw.replace(/^@/, "").replace(/^https?:\/\/(www\.)?tiktok\.com\/@?/i, "").split(/[/?]/)[0].trim();
     if (!handle) return void res.status(400).json({ error: "Pseudo manquant" });
     let info: Parameters<typeof upsertAccount>[0] = { handle };
     try {
@@ -303,6 +313,7 @@ const SettingsSchema = z.object({
   videosPerAccount: z.number().min(1).max(300).optional(),
   language: z.string().optional(),
   feedEnabled: z.boolean().optional(),
+  topic: z.array(z.string().max(40)).max(20).optional(),
 });
 
 app.put("/api/settings", (req, res) => {
@@ -982,6 +993,20 @@ async function reparationGta6() {
   scheduleRefresh();
 }
 
+// 03/12/2026 : les chaînes YouTube du pack GTA 6 sont ajoutées aux installations existantes, puis une découverte part.
+const YOUTUBE_GTA6 = "youtube-gta6-20261203";
+async function youtubeGta6() {
+  const s = getSettings();
+  saveSettings({ done: [...s.done, YOUTUBE_GTA6] });
+  if (!s.channels.some((c) => c.id === "gta-6")) return;
+  const active = s.activeChannel;
+  setActiveChannel("gta-6");
+  const r = await loadPack("gta6", log);
+  log(`YouTube : pack GTA 6 rechargé (${r.accounts} compte(s), chaînes YouTube comprises)`);
+  await runCollection({ discover: true, refresh: false });
+  setActiveChannel(active);
+}
+
 const port = Number(process.env.PORT ?? 3001);
 app.listen(port, () => {
   console.log(`[rehook] API sur http://localhost:${port}`);
@@ -996,6 +1021,10 @@ app.listen(port, () => {
     } catch (e) {
       console.error("[rehook] nettoyage :", (e as Error).message);
     }
+  }
+  if (settings.done.includes(RECENTRAGE) && !settings.done.includes(YOUTUBE_GTA6)) {
+    // après les autres rangements du démarrage
+    setTimeout(() => youtubeGta6().catch((e) => console.error("[rehook] YouTube :", (e as Error).message)), 15_000);
   }
   if (!settings.done.includes(REPARATION)) {
     reparationGta6().catch((e) => console.error("[rehook] réparation :", (e as Error).message));

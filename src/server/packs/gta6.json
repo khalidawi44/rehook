@@ -1,7 +1,7 @@
 {
   "name": "gta6",
   "title": "GTA 6 (sortie le 19 novembre 2026)",
-  "description": "Veille autour de la sortie de Grand Theft Auto VI : comptes vérifiés sur TikTok le 17/11/2026 (Rockstar Games, RockstarINTEL, IGN, jeuxvideo.com, PlayStation, Xbox), hashtags et recherches FR et EN. Les autres créateurs arrivent par le fil (catégorie Jeux) et le bouton Suivre.",
+  "description": "Veille autour de la sortie de Grand Theft Auto VI : comptes vérifiés sur TikTok le 17/11/2026 (Rockstar Games, RockstarINTEL, IGN, jeuxvideo.com, PlayStation, Xbox), hashtags et recherches FR et EN. Les autres créateurs arrivent par le fil (catégorie Jeux) et le bouton Suivre. Chaînes YouTube vérifiées le 03/12/2026 : Rockstar Games, GTA Series Videos, IGN, PlayStation, Xbox, jeuxvideo.com.",
   "accounts": [
     "rockstargames",
     "rockstarintel",
@@ -34,5 +34,44 @@
     "GTA 6 Lucia Jason",
     "GTA 6 Leonida"
   ],
-  "videos": []
+  "videos": [],
+  "youtube": [
+    {
+      "handle": "rockstargames",
+      "channelId": "UC6VcWc1rAoWdBCM0JxrRQ3A",
+      "title": "Rockstar Games"
+    },
+    {
+      "handle": "gtaseriesvideos",
+      "channelId": "UCuWcjpKbIDAbZfHoru1toFg",
+      "title": "GTA Series Videos"
+    },
+    {
+      "handle": "ign",
+      "channelId": "UCKy1dAqELo0zrOtPkf0eTMw",
+      "title": "IGN"
+    },
+    {
+      "handle": "playstation",
+      "channelId": "UC-2Y8dQb0S6DtpxNgAKoJKA",
+      "title": "PlayStation"
+    },
+    {
+      "handle": "xbox",
+      "channelId": "UCjBp_7RuDBUYbd1LegWEJ8g",
+      "title": "Xbox"
+    },
+    {
+      "handle": "jeuxvideocom",
+      "channelId": "UC3_fHjAxelWsOll8RxWtUDg",
+      "title": "jeuxvideo.com"
+    }
+  ],
+  "topic": [
+    "gta",
+    "grand theft auto",
+    "rockstar",
+    "vice city",
+    "leonida"
+  ]
 }

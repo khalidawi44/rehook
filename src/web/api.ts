@@ -214,6 +214,7 @@ export type Account = {
   followers: number | null;
   region: string | null;
   followed: number;
+  platform?: string;
   followedElsewhere?: number;
   videos: number;
   max_views: number | null;

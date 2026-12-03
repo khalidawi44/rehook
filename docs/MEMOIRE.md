@@ -73,6 +73,10 @@ Dernière mise à jour : 17 novembre 2026.
 
 - 03/12/2026 : page blanche chez Fabrice après la mise à jour dans le Codespace. Cause la plus probable : le serveur n'était plus lancé (le démarrage automatique ne tenait pas, il fallait taper la commande). Démarrage rendu plus solide : serveur détaché (`setsid`), relancé à chaque ouverture du Codespace (`postAttachCommand`) et à l'ouverture du dossier (`.vscode/tasks.json`). Demande un nouveau Codespace. Non vérifié en vrai.
 
+- 03/12/2026 : **Rehook fonctionne dans le Codespace sans terminal** (confirmé par Fabrice, après recréation du Codespace et port passé en Public).
+- 03/12/2026 : **YouTube ajouté** (`src/server/providers/youtube.ts`). Source : flux officiel de chaque chaîne suivie (RSS, sans clé, sans navigateur), 15 dernières vidéos avec vues. Chaînes vérifiées le 03/12/2026 et mises dans le pack GTA 6 : Rockstar Games (UC6VcWc1rAoWdBCM0JxrRQ3A), GTA Series Videos (UCuWcjpKbIDAbZfHoru1toFg), IGN, PlayStation, Xbox, jeuxvideo.com. Filtre par sujet (`topic` de la chaîne) : une chaîne YouTube généraliste ne donne que ses vidéos GTA. Testé en vrai ici : 36 vidéos GTA relevées. Suivre une chaîne : coller son lien YouTube dans l'onglet Comptes. Limites : pas de téléchargement ni de montage pour une vidéo YouTube (lecture intégrée et recréation seulement), pas de veille minute par minute (les vues se mettent à jour à chaque découverte).
+- TikTok : la découverte ne ramène toujours rien chez Fabrice, cause non établie. Instagram, Snapchat, X : pas de flux public, non faisable sans compte connecté ou service payant.
+
 ## 6. À faire
 
 Côté Fabrice :
