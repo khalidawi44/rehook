@@ -236,7 +236,7 @@ export const App: React.FC = () => {
             <Stat value={stats?.followed} label="comptes suivis" />
           </div>
           <div className="ml-auto flex items-center gap-2">
-            {IS_STATIC ? <span className="rounded-full border border-zinc-700 px-3 py-1 text-xs text-zinc-400">En ligne, mise à jour toutes les 30 min</span> : <ChannelSwitcher notify={notify} />}
+            <ChannelSwitcher notify={notify} />
             <button onClick={() => setShowImport(true)} hidden={IS_STATIC} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block">
               + Importer une URL
             </button>

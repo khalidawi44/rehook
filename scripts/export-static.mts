@@ -59,36 +59,68 @@ fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 // Les miniatures deviennent des chemins relatifs (le site vit dans un sous-dossier).
 const rel = (v: unknown) => JSON.stringify(v).replaceAll('"/covers/', '"covers/');
-const save = (name: string, v: unknown) => fs.writeFileSync(path.join(OUT, `${name}.json`), rel(v));
 
-type Card = { id: number };
-const videos = await get<Card[]>("/api/videos?period=all&view=all&sort=recent&limit=2000");
-save("videos", videos);
-const snapshots: Record<string, unknown[]> = {};
-for (const v of videos) {
-  const d = await get<{ snapshots?: unknown[] }>(`/api/videos/${v.id}`).catch(() => ({ snapshots: [] }));
-  if (d.snapshots?.length) snapshots[String(v.id)] = d.snapshots;
+// Les chaînes de la version en ligne sont listées dans online/chaines.json (nom + pack de comptes vérifiés).
+type Ch = { id: string; name: string };
+type ChList = { channels: Ch[]; active: string };
+const post = async <T,>(url: string, body: unknown = {}): Promise<T> => {
+  const r = await fetch(base + url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${url} : ${r.status}`);
+  return (await r.json()) as T;
+};
+const wanted = JSON.parse(fs.readFileSync(path.join(ROOT, "online", "chaines.json"), "utf8")) as { name: string; pack?: string }[];
+let list = await get<ChList>("/api/channels");
+for (const w of wanted) {
+  if (list.channels.some((c) => c.name === w.name)) continue;
+  await idle();
+  list = await post<ChList>("/api/channels", { name: w.name, pack: w.pack ?? "" });
+  console.log(`export : chaîne « ${w.name} » créée`);
 }
-save("snapshots", snapshots);
-const stats = await get<Record<string, unknown>>("/api/stats");
-save("stats", {
-  ...stats,
-  run: { ...(stats.run as object), running: false },
-  update: { available: false, phase: "idle", changes: [], error: null, log: [] },
-  providers: { ...(stats.providers as object), updatable: false, anthropic: true },
-});
-for (const [name, url] of [
-  ["accounts", "/api/accounts"],
-  ["channels", "/api/channels"],
-  ["settings", "/api/settings"],
-  ["alerts", "/api/alerts"],
-  ["packs", "/api/packs"],
-  ["trends-1", "/api/trends?days=1"],
-  ["trends-3", "/api/trends?days=3"],
-  ["trends-7", "/api/trends?days=7"],
-] as const) {
-  save(name, await get(url).catch((e: Error) => { console.warn(`export : ${e.message}`); return name.startsWith("trends") ? {} : []; }));
+const online = list.channels.filter((c) => wanted.some((w) => w.name === c.name));
+let totalVideos = 0;
+for (const ch of online) {
+  await idle();
+  await post(`/api/channels/${encodeURIComponent(ch.id)}/activate`);
+  await post("/api/refresh").catch(() => {});
+  await sleep(4000);
+  await idle();
+  const dir = path.join(OUT, ch.id);
+  fs.mkdirSync(dir, { recursive: true });
+  const save = (name: string, v: unknown) => fs.writeFileSync(path.join(dir, `${name}.json`), rel(v));
+  type Card = { id: number };
+  const videos = await get<Card[]>("/api/videos?period=all&view=all&sort=recent");
+  save("videos", videos);
+  totalVideos += videos.length;
+  const snapshots: Record<string, unknown[]> = {};
+  for (const v of videos) {
+    const d = await get<{ snapshots?: unknown[] }>(`/api/videos/${v.id}`).catch(() => ({ snapshots: [] }));
+    if (d.snapshots?.length) snapshots[String(v.id)] = d.snapshots;
+  }
+  save("snapshots", snapshots);
+  const stats = await get<Record<string, unknown>>("/api/stats");
+  save("stats", {
+    ...stats,
+    run: { ...(stats.run as object), running: false },
+    update: { available: false, phase: "idle", changes: [], error: null, log: [] },
+    providers: { ...(stats.providers as object), updatable: false, anthropic: true },
+  });
+  for (const [name, url] of [
+    ["accounts", "/api/accounts"],
+    ["settings", "/api/settings"],
+    ["alerts", "/api/alerts"],
+    ["packs", "/api/packs"],
+    ["trends-1", "/api/trends?days=1"],
+    ["trends-3", "/api/trends?days=3"],
+    ["trends-7", "/api/trends?days=7"],
+  ] as const) {
+    save(name, await get(url).catch((e: Error) => { console.warn(`export : ${e.message}`); return name.startsWith("trends") ? {} : []; }));
+  }
+  console.log(`export : chaîne « ${ch.name} » : ${videos.length} vidéo(s)`);
 }
+fs.writeFileSync(path.join(OUT, "channels.json"), JSON.stringify({ channels: online, active: online[0]?.id ?? "" }));
+// On laisse la base sur la première chaîne, comme au départ.
+if (online[0]) await post(`/api/channels/${encodeURIComponent(online[0].id)}/activate`).catch(() => {});
+const videos = { length: totalVideos };
 stop();
 
 const copyDir = (from: string, to: string) => { if (fs.existsSync(from)) fs.cpSync(from, to, { recursive: true }); };

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, type Channel, type Pack } from "../api";
 import { inputCls } from "./Modal";
+import { IS_STATIC } from "../staticApi";
 
 /** Chaînes (espaces de travail) : chaque chaîne a ses comptes suivis, ses hashtags, ses recherches, son pack. */
 export const ChannelSwitcher: React.FC<{ notify: (m: string) => void }> = ({ notify }) => {
@@ -61,9 +62,9 @@ export const ChannelSwitcher: React.FC<{ notify: (m: string) => void }> = ({ not
         {channels.map((c) => (
           <option key={c.id} value={c.id}>📺 {c.name}</option>
         ))}
-        <option value="__new">＋ Nouvelle chaîne…</option>
+        {IS_STATIC ? null : <option value="__new">＋ Nouvelle chaîne…</option>}
       </select>
-      <button onClick={() => setOpen(!open)} className="rounded-lg border border-zinc-700 px-2 py-2 text-sm hover:bg-zinc-800" title="Gérer les chaînes">⋯</button>
+      <button hidden={IS_STATIC} onClick={() => setOpen(!open)} className="rounded-lg border border-zinc-700 px-2 py-2 text-sm hover:bg-zinc-800" title="Gérer les chaînes">⋯</button>
       {open ? (
         <div className="absolute right-0 top-11 z-30 w-80 space-y-2 rounded-xl border border-zinc-700 bg-zinc-900 p-3 text-sm shadow-xl">
           <div className="text-xs uppercase tracking-wide text-zinc-500">Nouvelle chaîne</div>

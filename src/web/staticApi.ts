@@ -5,19 +5,29 @@ import type { VideoCard } from "./api";
 export const IS_STATIC = typeof window !== "undefined" && (window as unknown as { REHOOK_STATIC?: boolean }).REHOOK_STATIC === true;
 
 const cache = new Map<string, Promise<unknown>>();
-function file<T>(name: string): Promise<T> {
-  if (!cache.has(name)) {
+function raw<T>(rel: string): Promise<T> {
+  if (!cache.has(rel)) {
     cache.set(
-      name,
-      fetch(`static-api/${name}.json`, { cache: "no-cache" }).then((r) => {
+      rel,
+      fetch(`static-api/${rel}.json`, { cache: "no-cache" }).then((r) => {
         if (!r.ok) throw new Error("Données pas encore publiées : réessaie dans quelques minutes.");
         return r.json();
       }),
     );
     // Les fichiers changent toutes les 30 min : on relit au bout de 2 min.
-    setTimeout(() => cache.delete(name), 120_000);
+    setTimeout(() => cache.delete(rel), 120_000);
   }
-  return cache.get(name) as Promise<T>;
+  return cache.get(rel) as Promise<T>;
+}
+type ChannelList = { channels: { id: string; name: string }[]; active: string };
+// La chaîne choisie est gardée sur l'appareil.
+async function channelList(): Promise<ChannelList> {
+  const l = await raw<ChannelList>("channels");
+  const mine = localStorage.getItem("rehook.static.channel") ?? "";
+  return { channels: l.channels, active: l.channels.some((c) => c.id === mine) ? mine : l.active };
+}
+async function file<T>(name: string): Promise<T> {
+  return raw<T>(`${(await channelList()).active}/${name}`);
 }
 
 const lsSet = (key: string): Set<number> => {
@@ -109,6 +119,11 @@ export async function staticReq<T>(url: string, init?: RequestInit): Promise<T> 
       localStorage.removeItem("rehook.static.seen");
       return { ok: true, n: 0 } as T;
     }
+    const act = path.match(/^\/api\/channels\/([^/]+)\/activate$/);
+    if (act) {
+      localStorage.setItem("rehook.static.channel", decodeURIComponent(act[1]));
+      return channelList() as Promise<T>;
+    }
     if (path === "/api/alerts/seen") return { unseen: 0 } as T;
     if (path === "/api/refresh") throw new Error("Version en ligne : les vidéos se mettent à jour toutes seules toutes les 30 minutes.");
     throw new Error("Version en ligne, lecture seule : cette action se fait dans Rehook sur l'ordinateur.");
@@ -137,8 +152,9 @@ export async function staticReq<T>(url: string, init?: RequestInit): Promise<T> 
     const categories = [{ key: "niche", n: all.length, unseen: all.filter((c) => !c.seen).length }, ...[...counts.entries()].map(([key, v]) => ({ key, ...v }))];
     return { cards: shuffled.slice(0, Number(u.searchParams.get("limit") ?? 24)), categories } as T;
   }
+  if (path === "/api/channels") return channelList() as Promise<T>;
   if (path === "/api/trends") return file<T>(`trends-${u.searchParams.get("days") ?? 7}`);
-  const direct: Record<string, string> = { "/api/stats": "stats", "/api/accounts": "accounts", "/api/channels": "channels", "/api/settings": "settings", "/api/alerts": "alerts", "/api/packs": "packs" };
+  const direct: Record<string, string> = { "/api/stats": "stats", "/api/accounts": "accounts", "/api/settings": "settings", "/api/alerts": "alerts", "/api/packs": "packs" };
   if (direct[path]) return file<T>(direct[path]);
   if (path in EMPTY) return EMPTY[path] as T;
   throw new Error("Version en ligne : cette partie n'est disponible que dans Rehook sur l'ordinateur.");
