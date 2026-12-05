@@ -65,3 +65,7 @@ jobs:
           path: dist
       - id: deploy
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+      # La publication rate parfois sans raison côté GitHub : second essai.
+      - if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v4

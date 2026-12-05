@@ -60,7 +60,7 @@ export const ImportModal: React.FC<{ onClose: () => void; onImported: (n: number
       {!hasKey ? <div className="mt-3"><GithubKey onSaved={() => setHasKey(true)} /></div> : null}
       {wait ? (
         <p className="mt-3 rounded-lg bg-zinc-800 p-3 text-sm text-zinc-200">
-          GitHub va chercher la vidéo : compte 3 à 5 minutes. Garde cette page ouverte ({Math.round((Date.now() - wait.since) / 1000)} s).
+          GitHub va chercher la vidéo : compte 1 à 3 minutes. Garde cette page ouverte ({Math.round((Date.now() - wait.since) / 1000)} s).
         </p>
       ) : null}
       {ready ? (
