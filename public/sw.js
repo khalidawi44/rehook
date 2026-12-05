@@ -2,7 +2,7 @@
 // (les données changent en permanence), sauf la coquille quand on est hors ligne.
 const SHELL = "rehook-shell-v1";
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(["/", "/manifest.webmanifest"]).catch(() => {})));
+  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(["/", "/rehook.webmanifest"]).catch(() => {})));
   self.skipWaiting();
 });
 self.addEventListener("activate", (e) => {
