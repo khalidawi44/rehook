@@ -237,7 +237,7 @@ export const App: React.FC = () => {
           </div>
           <div className="ml-auto flex items-center gap-2">
             <ChannelSwitcher notify={notify} />
-            <button onClick={() => setShowImport(true)} hidden={IS_STATIC} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block">
+            <button onClick={() => setShowImport(true)} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block">
               + Importer une URL
             </button>
             <button onClick={() => setShowSettings(true)} hidden={IS_STATIC} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block" aria-label="Réglages">
@@ -541,7 +541,7 @@ export const App: React.FC = () => {
                   <span className="text-center text-xs">{label}</span>
                 </button>
               ))}
-              <button hidden={IS_STATIC} onClick={() => { setShowImport(true); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
+              <button onClick={() => { setShowImport(true); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
                 <span className="text-2xl leading-none">🔗</span>
                 <span className="text-center text-xs">Importer une URL</span>
               </button>
@@ -556,7 +556,7 @@ export const App: React.FC = () => {
                 </button>
               ) : null}
             </div>
-            {IS_STATIC ? <p className="mt-3 rounded bg-zinc-800 p-2 text-xs text-zinc-300">Version en ligne : veille et favoris. Montage, recréation et publication se font dans Rehook sur l'ordinateur.</p> : stats && !stats.providers.anthropic ? <p className="mt-3 rounded bg-amber-500/15 p-2 text-xs text-amber-300">Clé Anthropic absente : la recréation et les idées ne marcheront pas.</p> : null}
+            {IS_STATIC ? <p className="mt-3 rounded bg-zinc-800 p-2 text-xs text-zinc-300">Version en ligne : veille, favoris, import d'une vidéo par son lien, chaînes. Montage, recréation et publication se font dans Rehook sur l'ordinateur.</p> : stats && !stats.providers.anthropic ? <p className="mt-3 rounded bg-amber-500/15 p-2 text-xs text-amber-300">Clé Anthropic absente : la recréation et les idées ne marcheront pas.</p> : null}
           </div>
         </div>
       ) : null}

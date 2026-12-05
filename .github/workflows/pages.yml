@@ -6,6 +6,13 @@ on:
   schedule:
     - cron: "7,37 * * * *"
   workflow_dispatch:
+    inputs:
+      url:
+        description: Lien d'une vidéo à importer (facultatif)
+        required: false
+      jeton:
+        description: Nom du fichier attendu par la page (lettres et chiffres)
+        required: false
 permissions:
   contents: read
   pages: write
@@ -36,6 +43,15 @@ jobs:
           key: rehook-data-${{ github.run_id }}
           restore-keys: rehook-data-
       - run: npx tsx scripts/export-static.mts
+      # Import demandé depuis la page : la vidéo est posée sous un nom au hasard, jusqu'à la publication suivante.
+      - if: ${{ inputs.url != '' && inputs.jeton != '' }}
+        env:
+          IMPORT_URL: ${{ inputs.url }}
+          IMPORT_JETON: ${{ inputs.jeton }}
+        run: |
+          case "$IMPORT_JETON" in *[!a-z0-9]*|"") echo "jeton refusé"; exit 0;; esac
+          [ ${#IMPORT_JETON} -ge 16 ] && [ ${#IMPORT_JETON} -le 40 ] || { echo "jeton refusé"; exit 0; }
+          npx tsx scripts/import-video.mts "$IMPORT_URL" "dist/t/$IMPORT_JETON.mp4"
       - uses: actions/cache/save@v4
         if: always()
         with:

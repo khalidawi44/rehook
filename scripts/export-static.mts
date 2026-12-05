@@ -68,7 +68,7 @@ const post = async <T,>(url: string, body: unknown = {}): Promise<T> => {
   if (!r.ok) throw new Error(`${url} : ${r.status}`);
   return (await r.json()) as T;
 };
-const wanted = JSON.parse(fs.readFileSync(path.join(ROOT, "online", "chaines.json"), "utf8")) as { name: string; pack?: string }[];
+const wanted = JSON.parse(fs.readFileSync(path.join(ROOT, "online", "chaines.json"), "utf8")) as { name: string; pack?: string; youtube?: string[] }[];
 let list = await get<ChList>("/api/channels");
 for (const w of wanted) {
   if (list.channels.some((c) => c.name === w.name)) continue;
@@ -81,6 +81,11 @@ let totalVideos = 0;
 for (const ch of online) {
   await idle();
   await post(`/api/channels/${encodeURIComponent(ch.id)}/activate`);
+  // Chaînes YouTube ajoutées depuis la page : suivies ici (sans effet si elles le sont déjà).
+  for (const link of wanted.find((w) => w.name === ch.name)?.youtube ?? []) {
+    if (!/^https:\/\/(www\.|m\.)?youtube\.com\//i.test(link)) continue;
+    await post("/api/accounts", { handle: link }).catch((e: Error) => console.warn(`export : ${link} : ${e.message}`));
+  }
   await post("/api/refresh").catch(() => {});
   await sleep(4000);
   await idle();

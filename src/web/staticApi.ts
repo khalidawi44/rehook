@@ -159,3 +159,58 @@ export async function staticReq<T>(url: string, init?: RequestInit): Promise<T> 
   if (path in EMPTY) return EMPTY[path] as T;
   throw new Error("Version en ligne : cette partie n'est disponible que dans Rehook sur l'ordinateur.");
 }
+
+// ---- Actions qui passent par GitHub (clé gardée sur l'appareil, jamais envoyée ailleurs qu'à GitHub) ----
+const REPO = "khalidawi44/rehook";
+const KEY = "rehook.static.github";
+export const githubKey = () => localStorage.getItem(KEY) ?? "";
+export const setGithubKey = (k: string) => (k.trim() ? localStorage.setItem(KEY, k.trim()) : localStorage.removeItem(KEY));
+
+async function gh<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/${path}`, {
+    ...init,
+    headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${githubKey()}`, "X-GitHub-Api-Version": "2022-11-28" },
+  });
+  if (r.status === 401) throw new Error("Clé GitHub refusée : elle est fausse ou expirée, refais-la.");
+  if (r.status === 403 || r.status === 404) throw new Error("Clé GitHub sans les droits : il faut Actions et Contents en lecture et écriture sur le dépôt rehook.");
+  if (!r.ok) throw new Error(`GitHub a répondu ${r.status}`);
+  return (r.status === 204 ? {} : await r.json()) as T;
+}
+
+/** Demande à GitHub d'aller chercher la vidéo. Renvoie le nom sous lequel elle sera publiée. */
+export async function requestImport(url: string): Promise<string> {
+  const jeton = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 24);
+  await gh("actions/workflows/pages.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { url: url.trim(), jeton } }) });
+  return jeton;
+}
+
+/** Où en est l'import : prêt (adresse du fichier), échec (raison) ou en cours. */
+export async function importStatus(jeton: string): Promise<{ ready?: string; error?: string }> {
+  const bust = `?t=${Date.now()}`;
+  const v = await fetch(`t/${jeton}.mp4${bust}`, { method: "HEAD", cache: "no-store" }).catch(() => null);
+  if (v?.ok) return { ready: `t/${jeton}.mp4` };
+  const e = await fetch(`t/${jeton}.txt${bust}`, { cache: "no-store" }).catch(() => null);
+  if (e?.ok) return { error: (await e.text()).slice(0, 300) };
+  return {};
+}
+
+type OnlineChannel = { name: string; pack?: string; youtube?: string[] };
+const b64 = (t: string) => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
+const unb64 = (t: string) => new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
+
+/** Crée une chaîne, ou ajoute des chaînes YouTube à une chaîne qui porte déjà ce nom. Visible après la publication suivante. */
+export async function saveOnlineChannel(name: string, youtube: string[]): Promise<"created" | "updated"> {
+  const links = youtube.map((l) => l.trim()).filter(Boolean);
+  const bad = links.find((l) => !/^https:\/\/(www\.|m\.)?youtube\.com\//i.test(l));
+  if (bad) throw new Error(`Ce lien n'est pas une chaîne YouTube : ${bad}`);
+  const f = await gh<{ content: string; sha: string }>("contents/online/chaines.json");
+  const list = JSON.parse(unb64(f.content)) as OnlineChannel[];
+  const existing = list.find((c) => c.name.toLowerCase() === name.trim().toLowerCase());
+  if (existing) existing.youtube = [...new Set([...(existing.youtube ?? []), ...links])];
+  else list.push({ name: name.trim(), youtube: links });
+  await gh("contents/online/chaines.json", {
+    method: "PUT",
+    body: JSON.stringify({ message: `Version en ligne : chaîne « ${name.trim()} »`, content: b64(JSON.stringify(list, null, 2) + "\n"), sha: f.sha }),
+  });
+  return existing ? "updated" : "created";
+}
