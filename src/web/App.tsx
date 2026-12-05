@@ -7,6 +7,7 @@ import { TrendsPanel } from "./components/TrendsPanel";
 import { IdeasPanel } from "./components/IdeasPanel";
 import { FeedPanel } from "./components/FeedPanel";
 import { ChannelSwitcher } from "./components/ChannelSwitcher";
+import { IS_STATIC } from "./staticApi";
 import { PlanningPanel } from "./components/PlanningPanel";
 import { VideoCard } from "./components/VideoCard";
 import { VideoModal } from "./components/VideoModal";
@@ -226,7 +227,7 @@ export const App: React.FC = () => {
       <header className="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-950/90 pt-[env(safe-area-inset-top)] backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-2 sm:flex-wrap sm:gap-4 sm:px-4 sm:py-3">
           <div className="flex items-center gap-2">
-            <img src="/icons/rehook.svg" alt="" className="h-8 w-8 rounded-lg sm:h-10 sm:w-10 sm:rounded-xl" />
+            <img src="icons/rehook.svg" alt="" className="h-8 w-8 rounded-lg sm:h-10 sm:w-10 sm:rounded-xl" />
             <span className="brand-word hidden text-2xl uppercase text-white min-[420px]:inline">Rehook</span>
           </div>
           <div className="hidden flex-wrap gap-2 sm:flex">
@@ -235,15 +236,16 @@ export const App: React.FC = () => {
             <Stat value={stats?.followed} label="comptes suivis" />
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <ChannelSwitcher notify={notify} />
-            <button onClick={() => setShowImport(true)} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block">
+            {IS_STATIC ? <span className="rounded-full border border-zinc-700 px-3 py-1 text-xs text-zinc-400">En ligne, mise à jour toutes les 30 min</span> : <ChannelSwitcher notify={notify} />}
+            <button onClick={() => setShowImport(true)} hidden={IS_STATIC} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block">
               + Importer une URL
             </button>
-            <button onClick={() => setShowSettings(true)} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block" aria-label="Réglages">
+            <button onClick={() => setShowSettings(true)} hidden={IS_STATIC} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block" aria-label="Réglages">
               Réglages
             </button>
             <button
               onClick={refresh}
+              hidden={IS_STATIC}
               disabled={stats?.run.running}
               aria-label="Actualiser"
               className="rounded-lg bg-zinc-100 px-3 py-2 text-sm font-semibold text-black hover:bg-white disabled:opacity-50"
@@ -325,16 +327,16 @@ export const App: React.FC = () => {
           <TabBtn active={tab === "alerts"} onClick={() => { setTab("alerts"); api.alertsSeen().then(loadStats).catch(() => {}); }}>
             🚨 Alertes {stats?.unseenAlerts ? <span className="ml-1 rounded-full bg-red-500 px-2 text-xs font-bold text-white">{stats.unseenAlerts}</span> : <Count n={alerts.length} />}
           </TabBtn>
-          <TabBtn active={tab === "recorder"} onClick={() => setTab("recorder")}>
+          <TabBtn hidden={IS_STATIC} active={tab === "recorder"} onClick={() => setTab("recorder")}>
             🎥 Enregistreur
           </TabBtn>
-          <TabBtn active={tab === "montage"} onClick={() => setTab("montage")}>
+          <TabBtn hidden={IS_STATIC} active={tab === "montage"} onClick={() => setTab("montage")}>
             ✂️ Montage
           </TabBtn>
-          <TabBtn active={tab === "planning"} onClick={() => setTab("planning")}>
+          <TabBtn hidden={IS_STATIC} active={tab === "planning"} onClick={() => setTab("planning")}>
             📅 Planning
           </TabBtn>
-          <TabBtn active={tab === "jobs"} onClick={() => setTab("jobs")}>
+          <TabBtn hidden={IS_STATIC} active={tab === "jobs"} onClick={() => setTab("jobs")}>
             🎬 Recréations {activeJobs ? <span className="ml-1 rounded-full bg-green-500 px-2 text-xs font-bold text-black">{activeJobs}</span> : <Count n={jobs.length} />}
           </TabBtn>
         </nav>
@@ -505,15 +507,15 @@ export const App: React.FC = () => {
             ["feed", "📺", "Fil"],
             ["viral", "🔥", "Viral"],
             ["followed", "👥", "Suivis"],
-            ["montage", "✂️", "Montage"],
-          ] as const
+            IS_STATIC ? ["saved", "💾", "Gardées"] : ["montage", "✂️", "Montage"],
+          ] as [Tab, string, string][]
         ).map(([k, icon, label]) => (
           <button key={k} onClick={() => { setTab(k); setShowMore(false); }} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${tab === k && !showMore ? "text-green-400" : "text-zinc-400"}`}>
             <span className="text-xl leading-none">{icon}</span>
             {label}
           </button>
         ))}
-        <button onClick={() => setShowMore(!showMore)} className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${showMore || !["feed", "viral", "followed", "montage"].includes(tab) ? "text-green-400" : "text-zinc-400"}`}>
+        <button onClick={() => setShowMore(!showMore)} className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${showMore || !["feed", "viral", "followed", IS_STATIC ? "saved" : "montage"].includes(tab) ? "text-green-400" : "text-zinc-400"}`}>
           <span className="text-xl leading-none">☰</span>
           Plus
           {stats?.unseenAlerts ? <span className="absolute right-4 top-1 h-2.5 w-2.5 rounded-full bg-red-500" /> : null}
@@ -532,18 +534,18 @@ export const App: React.FC = () => {
                   ["recorder", "🎥", "Enregistreur"],
                   ["planning", "📅", "Planning"],
                   ["jobs", "🎬", "Recréations"],
-                ] as const
-              ).map(([k, icon, label]) => (
+                ] as [Tab, string, string][]
+              ).filter(([k]) => !IS_STATIC || !["recorder", "planning", "jobs", "saved"].includes(k)).map(([k, icon, label]) => (
                 <button key={k} onClick={() => { setTab(k); setShowMore(false); if (k === "alerts") api.alertsSeen().then(loadStats).catch(() => {}); }} className={`flex flex-col items-center gap-1 rounded-xl border p-3 ${tab === k ? "border-green-500 text-green-300" : "border-zinc-700"}`}>
                   <span className="text-2xl leading-none">{icon}</span>
                   <span className="text-center text-xs">{label}</span>
                 </button>
               ))}
-              <button onClick={() => { setShowImport(true); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
+              <button hidden={IS_STATIC} onClick={() => { setShowImport(true); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
                 <span className="text-2xl leading-none">🔗</span>
                 <span className="text-center text-xs">Importer une URL</span>
               </button>
-              <button onClick={() => { setShowSettings(true); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
+              <button hidden={IS_STATIC} onClick={() => { setShowSettings(true); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
                 <span className="text-2xl leading-none">⚙️</span>
                 <span className="text-center text-xs">Réglages</span>
               </button>
@@ -554,7 +556,7 @@ export const App: React.FC = () => {
                 </button>
               ) : null}
             </div>
-            {stats && !stats.providers.anthropic ? <p className="mt-3 rounded bg-amber-500/15 p-2 text-xs text-amber-300">Clé Anthropic absente : la recréation et les idées ne marcheront pas.</p> : null}
+            {IS_STATIC ? <p className="mt-3 rounded bg-zinc-800 p-2 text-xs text-zinc-300">Version en ligne : veille et favoris. Montage, recréation et publication se font dans Rehook sur l'ordinateur.</p> : stats && !stats.providers.anthropic ? <p className="mt-3 rounded bg-amber-500/15 p-2 text-xs text-amber-300">Clé Anthropic absente : la recréation et les idées ne marcheront pas.</p> : null}
           </div>
         </div>
       ) : null}
@@ -690,8 +692,8 @@ const Stat: React.FC<{ value: number | undefined; label: string; accent?: boolea
   </div>
 );
 
-const TabBtn: React.FC<{ active: boolean; onClick: () => void; children: React.ReactNode }> = ({ active, onClick, children }) => (
-  <button
+const TabBtn: React.FC<{ active: boolean; onClick: () => void; children: React.ReactNode; hidden?: boolean }> = ({ active, onClick, children, hidden }) => (
+  <button hidden={hidden}
     onClick={onClick}
     className={`-mb-px flex items-center gap-1 border-b-2 px-3 py-2 ${active ? "border-green-500 text-white" : "border-transparent text-zinc-400 hover:text-zinc-200"}`}
   >

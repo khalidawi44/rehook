@@ -20,5 +20,7 @@ export default defineConfig({
       "/renders": "http://localhost:3001",
     },
   },
+  // Chemins relatifs : la même interface marche à la racine (serveur) et dans un sous-dossier (GitHub Pages).
+  base: "./",
   build: { outDir: "dist", emptyOutDir: true },
 });

@@ -1,0 +1,145 @@
+// Version en ligne (GitHub Pages) : pas de serveur. Les données sont des fichiers publiés par GitHub
+// toutes les demi-heures ; les filtres se font ici, les favoris et le « déjà vu » restent sur l'appareil.
+import type { VideoCard } from "./api";
+
+export const IS_STATIC = typeof window !== "undefined" && (window as unknown as { REHOOK_STATIC?: boolean }).REHOOK_STATIC === true;
+
+const cache = new Map<string, Promise<unknown>>();
+function file<T>(name: string): Promise<T> {
+  if (!cache.has(name)) {
+    cache.set(
+      name,
+      fetch(`static-api/${name}.json`, { cache: "no-cache" }).then((r) => {
+        if (!r.ok) throw new Error("Données pas encore publiées : réessaie dans quelques minutes.");
+        return r.json();
+      }),
+    );
+    // Les fichiers changent toutes les 30 min : on relit au bout de 2 min.
+    setTimeout(() => cache.delete(name), 120_000);
+  }
+  return cache.get(name) as Promise<T>;
+}
+
+const lsSet = (key: string): Set<number> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(key) ?? "[]") as number[]);
+  } catch {
+    return new Set();
+  }
+};
+const lsSave = (key: string, s: Set<number>) => localStorage.setItem(key, JSON.stringify([...s]));
+
+async function allCards(): Promise<VideoCard[]> {
+  const cards = await file<VideoCard[]>("videos");
+  const favs = lsSet("rehook.static.favs");
+  const seen = lsSet("rehook.static.seen");
+  return cards.map((c) => ({ ...c, favorite: favs.has(c.id), seen: seen.has(c.id) }));
+}
+
+function filterCards(cards: VideoCard[], p: URLSearchParams): VideoCard[] {
+  const now = Date.now() / 1000;
+  const period = { "24h": 86400, "3d": 3 * 86400, "7d": 7 * 86400 }[p.get("period") ?? ""] ?? 0;
+  const view = p.get("view") ?? "all";
+  const q = (p.get("q") ?? "").toLowerCase();
+  const dur = p.get("duration") ?? "all";
+  const accountId = Number(p.get("accountId") ?? 0);
+  let out = cards.filter((c) => {
+    if (period && (c.postedAt ?? 0) < now - period) return false;
+    if (view === "viral" && !c.metrics.viral) return false;
+    if (view === "favorites" && !c.favorite) return false;
+    if (p.get("followed") === "1" && !c.account.followed) return false;
+    if (accountId && c.account.id !== accountId) return false;
+    if (q && !`${c.caption} ${c.account.handle} ${c.hashtags.join(" ")}`.toLowerCase().includes(q)) return false;
+    const d = c.durationS ?? 0;
+    if (dur === "short" && !(d && d < 15)) return false;
+    if (dur === "medium" && !(d >= 15 && d <= 60)) return false;
+    if (dur === "long" && !(d > 60 && d <= 180)) return false;
+    if (dur === "xlong" && !(d > 180)) return false;
+    return true;
+  });
+  const key: Record<string, (c: VideoCard) => number> = {
+    views: (c) => c.metrics.views,
+    vph: (c) => c.metrics.viewsPerHour ?? 0,
+    growth: (c) => c.metrics.growth ?? 0,
+    engagement: (c) => c.metrics.engagement ?? 0,
+    recent: (c) => c.postedAt ?? 0,
+    score: (c) => (c.metrics.viewsPerHour ?? 0) * (c.metrics.viral ? 2 : 1),
+  };
+  const f = key[p.get("sort") ?? "views"] ?? key.views;
+  out = out.sort((a, b) => f(b) - f(a));
+  return out;
+}
+
+const EMPTY: Record<string, unknown> = {
+  "/api/jobs": [],
+  "/api/music": [],
+  "/api/stickers": [],
+  "/api/captures": [],
+  "/api/projects": [],
+  "/api/reminders": [],
+  "/api/publish": [],
+  "/api/montage": [],
+  "/api/montage/sources": { videos: [], captures: [], renders: [] },
+  "/api/publish/channels": { enabled: false, channels: [] },
+  "/api/update": { available: false, phase: "idle", changes: [], error: null, log: [] },
+  "/api/ideas": { running: false, result: null },
+};
+
+export async function staticReq<T>(url: string, init?: RequestInit): Promise<T> {
+  const u = new URL(url, "http://x");
+  const path = u.pathname;
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (method !== "GET") {
+    const fav = path.match(/^\/api\/videos\/(\d+)\/favorite$/);
+    if (fav) {
+      const s = lsSet("rehook.static.favs");
+      const id = Number(fav[1]);
+      if (s.has(id)) s.delete(id);
+      else s.add(id);
+      lsSave("rehook.static.favs", s);
+      return { favorite: s.has(id) } as T;
+    }
+    if (path === "/api/feed/seen") {
+      const s = lsSet("rehook.static.seen");
+      for (const id of (JSON.parse(String(init?.body ?? "{}")) as { ids?: number[] }).ids ?? []) s.add(id);
+      lsSave("rehook.static.seen", s);
+      return { ok: true } as T;
+    }
+    if (path === "/api/feed/reset") {
+      localStorage.removeItem("rehook.static.seen");
+      return { ok: true, n: 0 } as T;
+    }
+    if (path === "/api/alerts/seen") return { unseen: 0 } as T;
+    if (path === "/api/refresh") throw new Error("Version en ligne : les vidéos se mettent à jour toutes seules toutes les 30 minutes.");
+    throw new Error("Version en ligne, lecture seule : cette action se fait dans Rehook sur l'ordinateur.");
+  }
+  if (path === "/api/videos") return filterCards(await allCards(), u.searchParams) as T;
+  const one = path.match(/^\/api\/videos\/(\d+)$/);
+  if (one) {
+    const c = (await allCards()).find((x) => x.id === Number(one[1]));
+    if (!c) throw new Error("Vidéo introuvable");
+    const snaps = await file<Record<string, unknown[]>>("snapshots").catch(() => ({}) as Record<string, unknown[]>);
+    return { ...c, snapshots: snaps[String(c.id)] ?? [] } as T;
+  }
+  if (path === "/api/feed") {
+    const all = await allCards();
+    const cat = u.searchParams.get("category") ?? "";
+    const pool = all.filter((c) => !cat || cat === "niche" || c.category === cat);
+    const shuffled = pool.map((c) => [Math.random() + (c.seen ? 1 : 0), c] as const).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+    const counts = new Map<string, { n: number; unseen: number }>();
+    for (const c of all) {
+      if (!c.category) continue;
+      const k = counts.get(c.category) ?? { n: 0, unseen: 0 };
+      k.n++;
+      if (!c.seen) k.unseen++;
+      counts.set(c.category, k);
+    }
+    const categories = [{ key: "niche", n: all.length, unseen: all.filter((c) => !c.seen).length }, ...[...counts.entries()].map(([key, v]) => ({ key, ...v }))];
+    return { cards: shuffled.slice(0, Number(u.searchParams.get("limit") ?? 24)), categories } as T;
+  }
+  if (path === "/api/trends") return file<T>(`trends-${u.searchParams.get("days") ?? 7}`);
+  const direct: Record<string, string> = { "/api/stats": "stats", "/api/accounts": "accounts", "/api/channels": "channels", "/api/settings": "settings", "/api/alerts": "alerts", "/api/packs": "packs" };
+  if (direct[path]) return file<T>(direct[path]);
+  if (path in EMPTY) return EMPTY[path] as T;
+  throw new Error("Version en ligne : cette partie n'est disponible que dans Rehook sur l'ordinateur.");
+}

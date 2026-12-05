@@ -1,3 +1,5 @@
+import { IS_STATIC, staticReq } from "./staticApi";
+export { IS_STATIC };
 // Client HTTP minimal vers l'API Rehook.
 export type Metrics = {
   views: number;
@@ -294,6 +296,7 @@ export type JobOptions = {
 };
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  if (IS_STATIC) return staticReq<T>(url, init);
   const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...init });
   const body = await r.json().catch(() => ({}));
   if (r.status === 401) {
