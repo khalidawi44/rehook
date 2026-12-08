@@ -79,7 +79,7 @@ export type Alert = {
   video: { id: number; caption: string; url: string; cover: string | null; handle: string };
 };
 
-export type Capture = { id: string; name: string; file: string; url: string; durationS: number; width: number; height: number; createdAt: number };
+export type Capture = { id: string; name: string; file: string; url: string; durationS: number; width: number; height: number; createdAt: number; state?: "recording" | "converting" | "webm"; progress?: number };
 
 export type ClipSource = { kind: "video" | "capture" | "render"; id: string };
 export type ClipEffect =
@@ -367,6 +367,13 @@ export const api = {
     if (!r.ok) throw new Error((body as { error?: string }).error ?? `Erreur ${r.status}`);
     return body as Capture;
   },
+  liveCaptureBegin: (name: string) => req<Capture>("/api/captures/live", { method: "POST", body: JSON.stringify({ name }) }),
+  liveCaptureChunk: async (id: string, chunk: Blob) => {
+    const r = await fetch(`/api/captures/live/${id}/chunk`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: chunk });
+    if (!r.ok) throw new Error(`Erreur ${r.status}`);
+  },
+  liveCaptureFinish: (id: string, durationS: number, name: string) => req<Capture>(`/api/captures/live/${id}/finish`, { method: "POST", body: JSON.stringify({ durationS, name }) }),
+  renameCapture: (id: string, name: string) => req<{ ok: boolean }>(`/api/captures/${id}`, { method: "PUT", body: JSON.stringify({ name }) }),
   deleteCapture: (id: string) => req<{ ok: boolean }>(`/api/captures/${id}`, { method: "DELETE" }),
   /** Envoi avec progression, puis conversion suivie par captureJob(). */
   uploadCaptureAsync: (blob: Blob, name: string, durationS: number, onProgress: (p: number) => void) =>

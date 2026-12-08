@@ -12,7 +12,9 @@ const execFileP = promisify(execFile);
 export const CAPTURES_DIR = path.join(PUBLIC_DIR, "captures");
 fs.mkdirSync(CAPTURES_DIR, { recursive: true });
 
-export type Capture = { id: string; name: string; file: string; url: string; durationS: number; width: number; height: number; createdAt: number };
+// state : "recording" (le navigateur envoie encore), "converting" (MP4 en préparation, le WebM est déjà là),
+// "webm" (conversion impossible, le WebM reste utilisable). Absent : MP4 prêt.
+export type Capture = { id: string; name: string; file: string; url: string; durationS: number; width: number; height: number; createdAt: number; state?: "recording" | "converting" | "webm"; progress?: number };
 
 const metaFile = path.join(CAPTURES_DIR, "captures.json");
 
@@ -29,7 +31,9 @@ function writeMeta(list: Capture[]) {
 }
 
 export function listCaptures(): Capture[] {
-  return readMeta().filter((c) => fs.existsSync(path.join(CAPTURES_DIR, c.file)));
+  return readMeta()
+    .filter((c) => fs.existsSync(path.join(CAPTURES_DIR, c.file)))
+    .map((c) => (c.state === "converting" ? { ...c, progress: liveProgress.get(c.id) ?? 0 } : c));
 }
 
 async function dimensions(file: string): Promise<{ width: number; height: number }> {
@@ -97,6 +101,7 @@ export function deleteCapture(id: string): boolean {
   const c = list.find((x) => x.id === id);
   if (!c) return false;
   fs.rmSync(path.join(CAPTURES_DIR, c.file), { force: true });
+  fs.rmSync(path.join(CAPTURES_DIR, `${c.id}.webm`), { force: true });
   writeMeta(list.filter((x) => x.id !== id));
   return true;
 }
@@ -105,4 +110,124 @@ export function capturePath(id: string): { rel: string; durationS: number } | nu
   const c = readMeta().find((x) => x.id === id);
   if (!c || !fs.existsSync(path.join(CAPTURES_DIR, c.file))) return null;
   return { rel: `captures/${c.file}`, durationS: c.durationS };
+}
+
+// ---- Enregistrement écrit sur le disque au fil de l'eau : rien ne dépend d'un bouton « Garder » ----
+
+const liveProgress = new Map<string, number>();
+const converting = new Set<string>();
+export const capturesBusy = () => converting.size > 0;
+const SAFE_ID = /^[a-z0-9]{6,24}$/;
+const update = (id: string, patch: Partial<Capture>) => writeMeta(readMeta().map((c) => (c.id === id ? { ...c, ...patch } : c)));
+
+/** Début d'un enregistrement : le fichier existe tout de suite, les morceaux s'y ajoutent. */
+export function beginCapture(name: string): Capture {
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  fs.writeFileSync(path.join(CAPTURES_DIR, `${id}.webm`), "");
+  const capture: Capture = { id, name: name.trim() || `capture-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}`, file: `${id}.webm`, url: `/public/captures/${id}.webm`, durationS: 0, width: 0, height: 0, createdAt: Math.floor(Date.now() / 1000), state: "recording" };
+  writeMeta([capture, ...readMeta()]);
+  return capture;
+}
+
+export function appendCapture(id: string, chunk: Buffer): boolean {
+  if (!SAFE_ID.test(id)) return false;
+  const c = readMeta().find((x) => x.id === id);
+  if (!c || c.state !== "recording") return false;
+  fs.appendFileSync(path.join(CAPTURES_DIR, `${id}.webm`), chunk);
+  return true;
+}
+
+function ffmpegRun(args: string[], total: number, id: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const p = spawn(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1", ...args]);
+    let err = "";
+    p.stdout.on("data", (d: Buffer) => {
+      const m = String(d).match(/out_time_us=(\d+)/g);
+      if (m) liveProgress.set(id, Math.min(0.99, Number(m[m.length - 1].split("=")[1]) / 1e6 / total));
+    });
+    p.stderr.on("data", (d: Buffer) => (err += d));
+    p.on("error", reject);
+    p.on("close", (code) => (code === 0 ? resolve() : reject(new Error("ffmpeg : " + err.slice(-300)))));
+  });
+}
+
+async function videoCodec(file: string): Promise<string> {
+  try {
+    const { stdout } = await execFileP(FFPROBE, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", file]);
+    return stdout.trim();
+  } catch {
+    return "";
+  }
+}
+
+/** WebM vers MP4 en arrière-plan. Si l'image est déjà en H.264, simple recopie (quelques secondes), sinon réencodage rapide. */
+async function convertInBackground(id: string, hintS: number) {
+  if (converting.has(id)) return;
+  converting.add(id);
+  const src = path.join(CAPTURES_DIR, `${id}.webm`);
+  const out = path.join(CAPTURES_DIR, `${id}.mp4`);
+  const tmp = path.join(CAPTURES_DIR, `${id}.tmp.mp4`);
+  try {
+    const total = Math.max(1, hintS || (await mediaDuration(src)) || 1);
+    const audio = ["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", tmp];
+    let ok = false;
+    if ((await videoCodec(src)) === "h264") {
+      try {
+        await ffmpegRun(["-i", src, "-c:v", "copy", ...audio], total, id);
+        const d = (await mediaDuration(tmp)) ?? 0;
+        ok = d > 0 && (!hintS || Math.abs(d - hintS) < Math.max(3, hintS * 0.2));
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) await ffmpegRun(["-i", src, "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "19", "-pix_fmt", "yuv420p", ...audio], total, id);
+    fs.renameSync(tmp, out);
+    const durationS = (await mediaDuration(out)) ?? hintS;
+    const dim = await dimensions(out);
+    update(id, { file: `${id}.mp4`, url: `/public/captures/${id}.mp4`, durationS, ...dim, state: undefined });
+    fs.rmSync(src, { force: true });
+  } catch (e) {
+    // Le WebM reste : l'enregistrement n'est jamais perdu, il sera retenté au prochain démarrage sur demande.
+    console.warn("[rehook] conversion de l'enregistrement :", (e as Error).message);
+    fs.rmSync(tmp, { force: true });
+    update(id, { state: "webm" });
+  } finally {
+    converting.delete(id);
+    liveProgress.delete(id);
+  }
+}
+
+/** Fin d'un enregistrement : il est dans la liste tout de suite (WebM), le MP4 suit tout seul. */
+export async function finishCapture(id: string, durationS: number, name: string): Promise<Capture | null> {
+  const c = readMeta().find((x) => x.id === id);
+  if (!c || c.state !== "recording") return c ?? null;
+  const file = path.join(CAPTURES_DIR, `${id}.webm`);
+  if (!fs.existsSync(file) || fs.statSync(file).size === 0) {
+    deleteCapture(id);
+    return null;
+  }
+  const dim = await dimensions(file);
+  update(id, { state: "converting", durationS: Math.max(0, durationS), ...dim, ...(name.trim() ? { name: name.trim() } : {}) });
+  convertInBackground(id, durationS).catch(() => {});
+  return readMeta().find((x) => x.id === id) ?? null;
+}
+
+export function renameCapture(id: string, name: string): boolean {
+  if (!name.trim() || !readMeta().some((c) => c.id === id)) return false;
+  update(id, { name: name.trim() });
+  return true;
+}
+
+/** Au démarrage : reprend ce qu'une coupure a laissé en route (page fermée, mise à jour, panne). */
+export function recoverCaptures() {
+  for (const c of readMeta()) {
+    if (c.state !== "recording" && c.state !== "converting" && c.state !== "webm") continue;
+    const file = path.join(CAPTURES_DIR, `${c.id}.webm`);
+    if (!fs.existsSync(file) || fs.statSync(file).size === 0) {
+      if (c.state === "recording") deleteCapture(c.id);
+      continue;
+    }
+    update(c.id, { state: "converting" });
+    convertInBackground(c.id, c.durationS).catch(() => {});
+  }
 }

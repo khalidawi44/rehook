@@ -1,6 +1,7 @@
 // Arrêt automatique (NICHE_AUTO_EXIT=1, posé par le lanceur) : chaque onglet
 // envoie un battement toutes les 10 s ; sans aucun onglet pendant 2 min, et
 // sans rendu en cours, le serveur s'arrête. Un rechargement de page ne compte pas.
+import { capturesBusy } from "./captures.js";
 import type express from "express";
 import { db } from "./db.js";
 import { listMontages } from "./montage.js";
@@ -19,7 +20,7 @@ export function autoExitEnabled() {
 
 export function busy(): boolean {
   const running = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'running'").get() as { n: number }).n;
-  return running > 0 || listMontages().some((m) => m.status === "running") || runState.running;
+  return running > 0 || capturesBusy() || listMontages().some((m) => m.status === "running") || runState.running;
 }
 
 export function installLifecycle(app: express.Express) {

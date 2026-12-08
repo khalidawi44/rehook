@@ -44,6 +44,12 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
   useEffect(() => {
     loadCaptures();
   }, [loadCaptures]);
+  // Tant qu'un MP4 se prépare, la liste se rafraîchit toute seule.
+  useEffect(() => {
+    if (!captures.some((c) => c.state === "converting")) return;
+    const t = setInterval(loadCaptures, 2000);
+    return () => clearInterval(t);
+  }, [captures, loadCaptures]);
 
   const stopStream = useCallback(() => {
     stream?.getTracks().forEach((t) => t.stop());
@@ -208,24 +214,69 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
       }
     }
     if (hasAudio) dest.stream.getAudioTracks().forEach((t) => outStream.addTrack(t));
-    const mime = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
+    // H.264 d'abord : le MP4 se fait alors par simple recopie, en quelques secondes.
+    const mime = ["video/webm;codecs=h264,opus", "video/webm;codecs=avc1,opus", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
     const rec = new MediaRecorder(outStream, { mimeType: mime || undefined, videoBitsPerSecond: 10_000_000 });
     const chunks: Blob[] = [];
-    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    // Chaque morceau part tout de suite sur le disque de Rehook : l'enregistrement existe avant même d'appuyer sur Stop.
+    let liveId = "";
+    let liveOk = true;
+    try {
+      liveId = (await api.liveCaptureBegin(name)).id;
+    } catch {
+      liveOk = false;
+    }
+    let queue: Promise<void> = Promise.resolve();
+    const startedAt = Date.now();
+    rec.ondataavailable = (e) => {
+      if (!e.data.size) return;
+      chunks.push(e.data);
+      if (!liveOk) return;
+      const part = e.data;
+      queue = queue.then(async () => {
+        if (!liveOk) return;
+        for (let essai = 0; ; essai++) {
+          try {
+            return await api.liveCaptureChunk(liveId, part);
+          } catch {
+            if (essai >= 4) {
+              liveOk = false;
+              return;
+            }
+            await new Promise((r) => setTimeout(r, 1000 * (essai + 1)));
+          }
+        }
+      });
+    };
     rec.onstop = () => {
       alive = false;
       audioTracks.forEach((t) => t.stop());
       audioCtx.close().catch(() => {});
       const b = new Blob(chunks, { type: mime || "video/webm" });
-      setBlob(b);
-      setBlobUrl(URL.createObjectURL(b));
       setRecording(false);
+      const keepInPage = () => {
+        setBlob(b);
+        setBlobUrl(URL.createObjectURL(b));
+      };
+      queue
+        .then(async () => {
+          if (!liveOk) throw new Error("envoi interrompu");
+          await api.liveCaptureFinish(liveId, Math.round((Date.now() - startedAt) / 1000), name);
+          notify("Enregistrement sauvegardé. Le MP4 se prépare tout seul.");
+          setName("");
+          loadCaptures();
+        })
+        .catch(() => {
+          // Rehook ne répond pas : la vidéo reste dans la page, à garder à la main.
+          keepInPage();
+          notify("Rehook n'a pas reçu tout l'enregistrement : il est gardé dans la page, appuie sur « Garder dans Rehook ».");
+        });
     };
     recorderRef.current = rec;
     setBlob(null);
     setBlobUrl(null);
     setElapsed(0);
-    rec.start(1000);
+    rec.start(2000);
     setRecording(true);
   };
 
@@ -394,9 +445,12 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
                   <div className="text-xs text-zinc-500">
                     {fmtDuration(c.durationS)} · {c.width}x{c.height} · {timeAgo(c.createdAt)}
                   </div>
+                  {c.state === "converting" ? <div className="text-xs text-amber-300">Sauvegardé. MP4 en préparation : {Math.round((c.progress ?? 0) * 100)} %</div> : null}
+                  {c.state === "recording" ? <div className="text-xs text-red-300">Enregistrement en cours, déjà sur le disque</div> : null}
+                  {c.state === "webm" ? <div className="text-xs text-amber-300">Sauvegardé en WebM (le MP4 sera retenté au prochain démarrage)</div> : null}
                   <div className="mt-1 flex flex-wrap gap-1">
                     <button onClick={() => sendToMontage({ source: { kind: "capture", id: c.id }, name: c.name, url: c.url, durationS: c.durationS })} className="rounded-lg border border-green-700 px-2 py-0.5 text-xs text-green-300 hover:bg-green-950">✂️ Montage</button>
-                    <a href={c.url} download className="rounded-lg border border-zinc-700 px-2 py-0.5 text-xs hover:bg-zinc-800">MP4</a>
+                    <a href={c.url} download className="rounded-lg border border-zinc-700 px-2 py-0.5 text-xs hover:bg-zinc-800">{c.state ? "WebM" : "MP4"}</a>
                     <button onClick={() => remove(c)} className="rounded-lg border border-red-900 px-2 py-0.5 text-xs text-red-300 hover:bg-red-950">Supprimer</button>
                   </div>
                 </div>

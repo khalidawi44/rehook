@@ -25,7 +25,7 @@ import { feedCards, feedCategories, listCards, stats, toCard, type ListQuery } f
 import { discoveryMode, importUrls, log, runCollection, runState, runWatch, scheduleRefresh } from "./collector.js";
 import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
-import { deleteCapture, getConvertJob, listCaptures, saveCapture, startCaptureConversion } from "./captures.js";
+import { appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
 import { ensureSourceFile } from "./recreate/analyze.js";
 import { CLIP_EFFECTS, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
@@ -425,6 +425,23 @@ app.post(
     res.json(await saveCapture(body, String(req.query.name ?? "")));
   }),
 );
+// Enregistrement au fil de l'eau : début, morceaux toutes les 2 secondes, fin. Rien à « garder » à la main.
+app.post("/api/captures/live", (req, res) => res.json(beginCapture(String(req.body?.name ?? ""))));
+app.post("/api/captures/live/:id/chunk", express.raw({ type: () => true, limit: "200mb" }), (req, res) => {
+  const body = req.body as Buffer;
+  if (!Buffer.isBuffer(body) || !body.length) return void res.status(400).json({ error: "Morceau vide" });
+  if (!appendCapture(String(req.params.id), body)) return void res.status(404).json({ error: "Enregistrement inconnu ou déjà terminé" });
+  res.json({ ok: true });
+});
+app.post(
+  "/api/captures/live/:id/finish",
+  asyncRoute(async (req, res) => {
+    const c = await finishCapture(String(req.params.id), Number(req.body?.durationS ?? 0), String(req.body?.name ?? ""));
+    if (!c) return void res.status(404).json({ error: "Enregistrement vide ou inconnu" });
+    res.json(c);
+  }),
+);
+app.put("/api/captures/:id", (req, res) => res.json({ ok: renameCapture(String(req.params.id), String(req.body?.name ?? "")) }));
 app.get("/api/captures/jobs/:id", (req, res) => {
   const j = getConvertJob(String(req.params.id));
   if (!j) return res.status(404).json({ error: "Conversion introuvable" });
@@ -1015,6 +1032,11 @@ app.listen(port, () => {
   const settings = getSettings();
   scheduleRefresh();
   scheduleUpdateChecks(busy);
+  try {
+    recoverCaptures();
+  } catch (e) {
+    console.error("[rehook] reprise des enregistrements :", (e as Error).message);
+  }
   if (settings.done.includes(RECENTRAGE) && !settings.done.includes(NETTOYAGE)) {
     try {
       nettoyage();
