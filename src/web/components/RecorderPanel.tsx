@@ -186,13 +186,30 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
     const ctx = outCanvas.getContext("2d")!;
     const video = videoRef.current!;
     let alive = true;
-    const draw = () => {
-      if (!alive) return;
+    const paint = () => {
       const s = selRef.current;
       ctx.drawImage(video, s.x, s.y, s.w, s.h, 0, 0, outCanvas.width, outCanvas.height);
-      setTimeout(draw, 1000 / fps);
     };
-    draw();
+    // Le rythme des images vient d'un fil à part : quand on travaille dans une autre fenêtre ou un autre onglet,
+    // Chrome ralentit les minuteries de la page à une par seconde, et la vidéo saccadait.
+    let ticker: Worker | null = null;
+    try {
+      const code = `let t=null;onmessage=e=>{clearInterval(t);if(e.data>0)t=setInterval(()=>postMessage(0),e.data)}`;
+      ticker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+      ticker.onmessage = () => { if (alive) paint(); };
+      ticker.postMessage(1000 / fps);
+    } catch {
+      ticker = null;
+    }
+    if (!ticker) {
+      const draw = () => {
+        if (!alive) return;
+        paint();
+        setTimeout(draw, 1000 / fps);
+      };
+      draw();
+    }
+    paint();
     const outStream = outCanvas.captureStream(fps);
     // Audio : son du système (si l'écran partagé le fournit) + micro, mixés.
     const audioTracks: MediaStreamTrack[] = [];
@@ -250,6 +267,7 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
     };
     rec.onstop = () => {
       alive = false;
+      ticker?.terminate();
       audioTracks.forEach((t) => t.stop());
       audioCtx.close().catch(() => {});
       const b = new Blob(chunks, { type: mime || "video/webm" });
