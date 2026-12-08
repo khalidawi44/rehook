@@ -251,6 +251,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const [playing, setPlaying] = useState(false);
   const [out, setOut] = useState({ w: 1080, h: 1920 });
   const [fit, setFit] = useState<"cover" | "contain">("cover");
+  // Format automatique : le cadre prend la forme de la première vidéo (verticale, carrée ou horizontale) tant qu'on ne choisit pas une taille à la main.
+  const [autoOut, setAutoOut] = useState(true);
   const [transition, setTransition] = useState({ type: "none", durationS: 0.4 });
   const [fade, setFade] = useState(0.3);
   const [name, setName] = useState("");
@@ -344,6 +346,12 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       else m.pause();
     }
   }, [musicOpts.startS, musicOpts.volume]);
+
+  // Première vidéo posée : l'aperçu la charge tout de suite (et le cadre prend sa forme).
+  const firstUid = clips.length === 1 ? clips[0].uid : "";
+  useEffect(() => {
+    if (firstUid) seekTo(0, false);
+  }, [firstUid, seekTo]);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -517,7 +525,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   };
 
   // ---- Annuler / rétablir et sauvegarde automatique ----------------------------
-  const snapshot = () => JSON.stringify({ clips, cues, texts, style, out, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor });
+  const snapshot = () => JSON.stringify({ clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor });
   const restore = (json: string) => {
     restoringRef.current = true;
     try {
@@ -529,6 +537,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       setTexts(st.texts ?? []);
       setStyle({ ...DEFAULT_STYLE, ...(st.style ?? {}) });
       if (st.out) setOut(st.out);
+      setAutoOut((st as { autoOut?: boolean }).autoOut ?? true);
       if (st.fit) setFit(st.fit);
       if (st.transition) setTransition(st.transition);
       if (typeof st.fade === "number") setFade(st.fade);
@@ -558,7 +567,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     }, 500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clips, cues, texts, style, out, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor]);
+  }, [clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor]);
   const undo = () => {
     const h = historyRef.current;
     const prev = h.past.pop();
@@ -1041,11 +1050,18 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
 
       {/* Aperçu, timeline, outils */}
       <div className="min-w-0 space-y-3">
-        <div className={`grid gap-3 ${bigPreview ? "" : "lg:grid-cols-[auto_1fr]"}`}>
-          <div className="relative mx-auto max-w-full rounded-xl border border-zinc-800 bg-black" style={{ height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "60vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
+        <div className={`grid gap-3 ${bigPreview || out.w > out.h ? "" : "lg:grid-cols-[auto_1fr]"}`}>
+          <div className="relative mx-auto max-w-full rounded-xl border border-zinc-800 bg-black" style={out.w > out.h ? { width: "100%", maxWidth: `calc(${bigPreview ? 78 : 52}vh * ${out.w / out.h})`, aspectRatio: `${out.w} / ${out.h}` } : { height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "60vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
             <video
               ref={videoRef}
               playsInline
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (!autoOut || clips.length !== 1 || !v.videoWidth || !v.videoHeight) return;
+                const r = v.videoWidth / v.videoHeight;
+                const next = r > 1.2 ? { w: 1920, h: 1080 } : r < 0.8 ? { w: 1080, h: 1920 } : { w: 1080, h: 1080 };
+                if (next.w !== out.w || next.h !== out.h) setOut(next);
+              }}
               className="h-full w-full rounded-xl"
               style={{ objectFit: fit, filter: live.filter || undefined, transform: live.transform || undefined, opacity: live.opacity, imageRendering: live.pixelate ? "pixelated" : undefined, clipPath: live.clipPath || undefined, borderRadius: live.borderRadius || undefined, backgroundColor: fit === "contain" ? padColor : undefined }}
             />
@@ -1348,13 +1364,14 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
               {tool === "export" ? (
                 <div className="space-y-3">
                   <div className="flex flex-wrap gap-1">
+                    <button onClick={() => setAutoOut(!autoOut)} title="Le cadre prend la forme de la première vidéo du montage" className={`rounded-lg border px-2 py-1 text-xs ${autoOut ? "border-green-500 text-green-300" : "border-zinc-700 hover:bg-zinc-800"}`}>Auto (forme de la vidéo)</button>
                     {PRESETS.map((p) => (
-                      <button key={p.label} onClick={() => setOut({ w: p.w, h: p.h })} className={`rounded-lg border px-2 py-1 text-xs ${out.w === p.w && out.h === p.h ? "border-green-500 text-green-300" : "border-zinc-700 hover:bg-zinc-800"}`}>{p.label}</button>
+                      <button key={p.label} onClick={() => { setAutoOut(false); setOut({ w: p.w, h: p.h }); }} className={`rounded-lg border px-2 py-1 text-xs ${out.w === p.w && out.h === p.h ? "border-green-500 text-green-300" : "border-zinc-700 hover:bg-zinc-800"}`}>{p.label}</button>
                     ))}
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <Field label="Largeur"><input type="number" value={out.w} onChange={(e) => setOut({ ...out, w: Number(e.target.value) })} className={inputCls} /></Field>
-                    <Field label="Hauteur"><input type="number" value={out.h} onChange={(e) => setOut({ ...out, h: Number(e.target.value) })} className={inputCls} /></Field>
+                    <Field label="Largeur"><input type="number" value={out.w} onChange={(e) => { setAutoOut(false); setOut({ ...out, w: Number(e.target.value) }); }} className={inputCls} /></Field>
+                    <Field label="Hauteur"><input type="number" value={out.h} onChange={(e) => { setAutoOut(false); setOut({ ...out, h: Number(e.target.value) }); }} className={inputCls} /></Field>
                     <Field label="Cadrage">
                       <select value={fit} onChange={(e) => setFit(e.target.value as "cover" | "contain")} className={inputCls}>
                         <option value="cover">Remplir (recadre)</option>
