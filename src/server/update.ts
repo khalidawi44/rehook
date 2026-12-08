@@ -11,9 +11,15 @@ const execP = promisify(exec);
 // Le dépôt git est le dossier de Rehook lui-même (à l'époque où l'outil était un sous-dossier, c'était le parent).
 const REPO = fs.existsSync(path.join(ROOT, ".git")) ? ROOT : path.resolve(ROOT, "..");
 
-export type UpdateState = { phase: "idle" | "checking" | "updating" | "restarting" | "error"; log: string[]; available: boolean; current: string; remote: string; branch: string; changes: string[]; checkedAt: number | null; error: string | null };
+export type UpdateState = { phase: "idle" | "checking" | "updating" | "restarting" | "error"; log: string[]; available: boolean; uiBuild: string; current: string; remote: string; branch: string; changes: string[]; checkedAt: number | null; error: string | null };
 
-export const updateState: UpdateState = { phase: "idle", log: [], available: false, current: "", remote: "", branch: "", changes: [], checkedAt: null, error: null };
+export const updateState: UpdateState = { phase: "idle", log: [], available: false, uiBuild: "", current: "", remote: "", branch: "", changes: [], checkedAt: null, error: null };
+
+try {
+  updateState.uiBuild = fs.readFileSync(path.join(ROOT, "dist", ".rehook-build"), "utf8").trim();
+} catch {
+  updateState.uiBuild = "initial";
+}
 
 const log = (l: string) => {
   updateState.log.push(`${new Date().toISOString().slice(11, 19)} ${l}`);
@@ -25,6 +31,9 @@ async function run(cmd: string, cwd = REPO): Promise<string> {
   const { stdout, stderr } = await execP(cmd, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   return (stdout + (stderr ? "\n" + stderr : "")).trim();
 }
+
+// Fichiers qui ne touchent pas le programme lui-même : interface, images, documents, version en ligne.
+const UI_ONLY = /^(src\/web\/|public\/|docs\/|branding\/|online\/|scripts\/|\.github\/|\.devcontainer\/|\.vscode\/|index\.html$|vite\.config\.ts$|README|CLAUDE\.md$)/;
 
 export function updatable(): boolean {
   // Derrière un serveur Docker, c'est une tâche planifiée qui met à jour. Dans un Codespace, c'est le bouton de l'outil.
@@ -60,8 +69,12 @@ export async function applyUpdate(): Promise<void> {
     log(`téléchargement (${branch})`);
     await run(`git fetch origin ${branch}`);
     const lockBefore = fs.readFileSync(path.join(ROOT, "package-lock.json"));
+    const before = (await run("git rev-parse HEAD")).trim();
     await run(`git reset --hard origin/${branch}`);
     const head = (await run("git rev-parse HEAD")).trim();
+    // Si seuls l'interface ou des documents ont changé, le programme n'a pas besoin de redémarrer.
+    const changed = before === head ? [] : (await run(`git diff --name-only ${before} ${head}`)).split("\n").map((f) => f.trim()).filter(Boolean);
+    const uiOnly = changed.length > 0 && changed.every((f) => UI_ONLY.test(f));
     log(`code à jour : ${head.slice(0, 7)}`);
     const lockAfter = fs.readFileSync(path.join(ROOT, "package-lock.json"));
     const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -75,6 +88,11 @@ export async function applyUpdate(): Promise<void> {
     await run(`${npmCmd} run build`, ROOT);
     fs.mkdirSync(path.join(ROOT, "dist"), { recursive: true });
     fs.writeFileSync(path.join(ROOT, "dist", ".rehook-build"), head);
+    if (uiOnly) {
+      log("interface à jour, sans redémarrage du programme");
+      Object.assign(updateState, { phase: "idle", available: false, current: head, remote: head, changes: [], uiBuild: head });
+      return;
+    }
     log("redémarrage");
     updateState.phase = "restarting";
     updateState.available = false;
@@ -100,6 +118,15 @@ export async function applyUpdate(): Promise<void> {
   }
 }
 
+async function pendingUiOnly(): Promise<boolean> {
+  try {
+    const files = (await run(`git diff --name-only HEAD origin/${updateState.branch}`)).split("\n").map((f) => f.trim()).filter(Boolean);
+    return files.length > 0 && files.every((f) => UI_ONLY.test(f));
+  } catch {
+    return false;
+  }
+}
+
 /** Mise à jour automatique : activée par défaut, `NICHE_AUTO_UPDATE=0` dans .env pour la couper. */
 export function autoUpdateEnabled(): boolean {
   return updatable() && process.env.NICHE_AUTO_UPDATE !== "0";
@@ -114,7 +141,8 @@ export function scheduleUpdateChecks(isBusy: () => boolean = () => false) {
   const tick = async () => {
     try {
       await checkUpdate();
-      if (updateState.available && autoUpdateEnabled() && updateState.phase === "idle" && !isBusy()) {
+      // Une mise à jour de l'interface seule ne coupe rien : elle passe même pendant un relevé ou un export.
+      if (updateState.available && autoUpdateEnabled() && updateState.phase === "idle" && (!isBusy() || (await pendingUiOnly()))) {
         console.log("[rehook] nouvelle version : mise à jour automatique");
         await applyUpdate();
       }

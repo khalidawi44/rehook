@@ -116,7 +116,17 @@ export function capturePath(id: string): { rel: string; durationS: number } | nu
 
 const liveProgress = new Map<string, number>();
 const converting = new Set<string>();
-export const capturesBusy = () => converting.size > 0;
+/** Occupé : un MP4 se prépare, ou un enregistrement reçoit encore des morceaux (dernier il y a moins de 30 s). */
+export const capturesBusy = () =>
+  converting.size > 0 ||
+  readMeta().some((c) => {
+    if (c.state !== "recording") return false;
+    try {
+      return Date.now() - fs.statSync(path.join(CAPTURES_DIR, `${c.id}.webm`)).mtimeMs < 30_000;
+    } catch {
+      return false;
+    }
+  });
 const SAFE_ID = /^[a-z0-9]{6,24}$/;
 const update = (id: string, patch: Partial<Capture>) => writeMeta(readMeta().map((c) => (c.id === id ? { ...c, ...patch } : c)));
 

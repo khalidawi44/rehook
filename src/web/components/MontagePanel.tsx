@@ -1051,7 +1051,9 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       {/* Aperçu, timeline, outils */}
       <div className="min-w-0 space-y-3">
         <div className={`grid gap-3 ${bigPreview || out.w > out.h ? "" : "lg:grid-cols-[auto_1fr]"}`}>
-          <div className="relative mx-auto max-w-full rounded-xl border border-zinc-800 bg-black" style={out.w > out.h ? { width: "100%", maxWidth: `calc(${bigPreview ? 78 : 52}vh * ${out.w / out.h})`, aspectRatio: `${out.w} / ${out.h}` } : { height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "60vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
+          {/* Écran large : l'aperçu reste collé en haut quand on descend dans les réglages. */}
+          <div className={`lg:sticky lg:top-0 lg:z-10 lg:bg-[#0b0b10] lg:py-1 ${out.w > out.h ? "" : "self-start"}`}>
+          <div className="relative mx-auto max-w-full rounded-xl border border-zinc-800 bg-black" style={out.w > out.h ? { width: "100%", maxWidth: `calc(${bigPreview ? 78 : 36}vh * ${out.w / out.h})`, aspectRatio: `${out.w} / ${out.h}` } : { height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "60vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
             <video
               ref={videoRef}
               playsInline
@@ -1140,6 +1142,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                 {t.text}
               </div>
             ))}
+          </div>
           </div>
           <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-1">
@@ -1429,6 +1432,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
           </div>
         </div>
 
+        {/* Écran large : lecture et timeline restent collées en bas pendant qu'on règle les outils. */}
+        <div className="space-y-2 lg:sticky lg:bottom-0 lg:z-10 lg:-mx-2 lg:rounded-t-xl lg:border-t lg:border-zinc-800 lg:bg-[#0b0b10] lg:px-2 lg:pb-2 lg:pt-2">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <button onClick={togglePlay} className="rounded-lg bg-zinc-100 px-3 py-1.5 font-semibold text-black hover:bg-white">{playing ? "❚❚ Pause" : "▶ Lire"}</button>
           <button onClick={() => setBigPreview(!bigPreview)} className="rounded-lg border border-zinc-700 px-2 py-1.5 text-xs hover:bg-zinc-800" title="Agrandir l'aperçu">{bigPreview ? "⤡ Réduire" : "⤢ Agrandir"}</button>
@@ -1514,6 +1519,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
             {musicSel ? <div className="absolute bottom-0 left-0 h-1 w-full bg-fuchsia-500/60" title="Musique" /> : null}
           </div>
           {total > 0 ? <div className="pointer-events-none absolute top-0 h-full w-0.5 bg-red-500" style={{ left: `${(head / total) * 100}%` }} /> : null}
+        </div>
         </div>
       </div>
     </div>

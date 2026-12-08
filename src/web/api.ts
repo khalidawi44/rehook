@@ -52,7 +52,7 @@ export type Stats = {
   nextRefresh: number | null;
   now: number;
   unseenAlerts: number;
-  update: { available: boolean; phase: string; changes: string[]; current: string; checkedAt: number | null };
+  update: { available: boolean; phase: string; changes: string[]; current: string; checkedAt: number | null; uiBuild?: string };
   lanUrls: string[];
   appPort: number;
   devPort: number | null;

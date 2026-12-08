@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState, useRef } from "react";
 import { api, fmtClock, fmtNum, timeAgo, type Alert, type Job, type Stats, type VideoCard as Card } from "./api";
 import { AlertsPanel } from "./components/AlertsPanel";
 import { RecorderPanel } from "./components/RecorderPanel";
@@ -67,6 +67,22 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
   const [updating, setUpdating] = useState<{ log: string[]; phase: string; error: string | null } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  // Interface mise à jour sans redémarrage du programme : la page se recharge seule, sauf pendant un enregistrement d'écran.
+  const seenBuild = useRef("");
+  const [newBuild, setNewBuild] = useState(false);
+  useEffect(() => {
+    const b = stats?.update.uiBuild ?? "";
+    if (!b) return;
+    if (!seenBuild.current) seenBuild.current = b;
+    else if (seenBuild.current !== b) setNewBuild(true);
+  }, [stats?.update.uiBuild]);
+  useEffect(() => {
+    if (!newBuild) return;
+    const t = setInterval(() => {
+      if (!(window as unknown as { rehookRecording?: boolean }).rehookRecording) location.reload();
+    }, 1500);
+    return () => clearInterval(t);
+  }, [newBuild]);
 
   const startUpdate = async () => {
     try {
@@ -108,6 +124,12 @@ export const App: React.FC = () => {
         }
         setUpdating({ log: st.log, phase: st.phase, error: st.error });
         if (st.phase === "error") clearInterval(t);
+        // Mise à jour de l'interface seule : le programme n'a pas redémarré, on ferme le suivi (la page se recharge d'elle-même).
+        if (st.phase === "idle") {
+          clearInterval(t);
+          setUpdating(null);
+          loadStats();
+        }
       } catch {
         gone = true; // serveur en train de redémarrer
       }
@@ -223,8 +245,8 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen overflow-x-hidden pb-24 sm:pb-20">
-      <header className="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-950/90 pt-[env(safe-area-inset-top)] backdrop-blur">
+    <div className="min-h-screen overflow-x-hidden pb-24 sm:pb-20 lg:[overflow-x:clip]">
+      <header className="sticky top-0 z-20 lg:static border-b border-zinc-800 bg-zinc-950/90 pt-[env(safe-area-inset-top)] backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-2 sm:flex-wrap sm:gap-4 sm:px-4 sm:py-3">
           <div className="flex items-center gap-2">
             <img src="icons/rehook.svg" alt="" className="h-8 w-8 rounded-lg sm:h-10 sm:w-10 sm:rounded-xl" />
@@ -659,7 +681,7 @@ export const App: React.FC = () => {
               {updating.phase === "error" ? "❌ Mise à jour échouée" : "⬆️ Mise à jour en cours"}
               {updating.phase !== "error" ? <span className="h-3 w-3 animate-pulse rounded-full bg-green-500" /> : null}
             </div>
-            <p className="text-sm text-zinc-400">{updating.phase === "error" ? updating.error : "Téléchargement, construction de l'interface puis redémarrage : la page se recharge toute seule (une à trois minutes)."}</p>
+            <p className="text-sm text-zinc-400">{updating.phase === "error" ? updating.error : "Téléchargement et construction de l'interface. Rien à fermer : la page se recharge toute seule (une à trois minutes)."}</p>
             <pre className="mt-3 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-900 p-2 text-xs text-zinc-300">{updating.log.join("\n") || "…"}</pre>
             {updating.phase === "error" ? <button onClick={() => setUpdating(null)} className="mt-3 rounded-lg border border-zinc-700 px-3 py-1.5 text-sm hover:bg-zinc-800">Fermer</button> : null}
           </div>

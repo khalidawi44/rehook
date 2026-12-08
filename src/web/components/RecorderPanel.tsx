@@ -281,6 +281,8 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
   };
 
   useEffect(() => {
+    // Signalé à la page : pas de rechargement automatique pendant une capture.
+    (window as unknown as { rehookRecording?: boolean }).rehookRecording = recording;
     if (!recording) return;
     const t = setInterval(() => setElapsed((e) => e + 1), 1000);
     return () => clearInterval(t);
