@@ -7,6 +7,7 @@ import { TrendsPanel } from "./components/TrendsPanel";
 import { IdeasPanel } from "./components/IdeasPanel";
 import { FeedPanel } from "./components/FeedPanel";
 import { ChannelSwitcher } from "./components/ChannelSwitcher";
+import { StudioPanel } from "./components/StudioPanel";
 import { IS_STATIC } from "./staticApi";
 import { PlanningPanel } from "./components/PlanningPanel";
 import { VideoCard } from "./components/VideoCard";
@@ -17,7 +18,7 @@ import { AccountsPanel } from "./components/AccountsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { ImportModal } from "./components/ImportModal";
 
-type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning";
+type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio";
 
 const PERIODS = [
   { k: "24h", l: "24 h" },
@@ -349,6 +350,9 @@ export const App: React.FC = () => {
           <TabBtn active={tab === "alerts"} onClick={() => { setTab("alerts"); api.alertsSeen().then(loadStats).catch(() => {}); }}>
             🚨 Alertes {stats?.unseenAlerts ? <span className="ml-1 rounded-full bg-red-500 px-2 text-xs font-bold text-white">{stats.unseenAlerts}</span> : <Count n={alerts.length} />}
           </TabBtn>
+          <TabBtn active={tab === "studio"} onClick={() => setTab("studio")}>
+            🎙️ Studio
+          </TabBtn>
           <TabBtn hidden={IS_STATIC} active={tab === "recorder"} onClick={() => setTab("recorder")}>
             🎥 Enregistreur
           </TabBtn>
@@ -506,6 +510,7 @@ export const App: React.FC = () => {
         {tab === "accounts" ? <AccountsPanel notify={notify} onChanged={loadStats} /> : null}
         {tab === "jobs" ? <JobsPanel jobs={jobs} reload={loadJobs} notify={notify} /> : null}
         {tab === "recorder" ? <RecorderPanel notify={notify} /> : null}
+        {tab === "studio" ? <StudioPanel notify={notify} /> : null}
         {tab === "montage" ? <MontagePanel notify={notify} /> : null}
         {tab === "planning" ? <PlanningPanel notify={notify} /> : null}
         {tab === "alerts" ? (
@@ -553,6 +558,7 @@ export const App: React.FC = () => {
                   ["saved", "💾", "Enregistrées"],
                   ["accounts", "📇", "Comptes"],
                   ["alerts", "🚨", "Alertes"],
+                  ["studio", "🎙️", "Studio son et écran"],
                   ["recorder", "🎥", "Enregistreur"],
                   ["planning", "📅", "Planning"],
                   ["jobs", "🎬", "Recréations"],
