@@ -354,7 +354,7 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
           </select>
           sans son
         </label>
-        <p className="text-[11px] text-zinc-500">Le micro prend la voix et ce qu'on entend autour. Pour le son exact joué par le téléphone, fais un enregistrement d'écran puis « Extraire le son ».</p>
+        <p className="text-[11px] text-zinc-500">Le micro prend la voix et ce qu'on entend autour, et seulement tant que Rehook reste à l'écran : sur un téléphone, il s'arrête dès qu'on passe dans une autre appli. Pour le son d'une autre appli, fais un enregistrement d'écran du téléphone puis « Extraire le son ».</p>
         {list("son")}
       </section>
 

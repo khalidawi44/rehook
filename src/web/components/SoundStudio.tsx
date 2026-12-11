@@ -75,17 +75,19 @@ export const SoundStudio: React.FC<{ notify: (m: string) => void }> = ({ notify 
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
+        // Écran entier proposé d'abord : avec « l'audio du système », tout ce que joue le PC est pris, quel que soit l'onglet.
+        video: { displaySurface: "monitor" },
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, sampleRate: 48000 },
         systemAudio: "include",
         selfBrowserSurface: "exclude",
+        monitorTypeSurfaces: "include",
       } as DisplayMediaStreamOptions);
     } catch {
       return;
     }
     if (!stream.getAudioTracks().length) {
       stream.getTracks().forEach((t) => t.stop());
-      return notify("Aucun son partagé : choisis l'onglet et coche « Partager aussi l'audio de l'onglet » (ou l'écran entier avec « l'audio du système »).");
+      return notify("Aucun son partagé : choisis « Écran entier » et coche « Partager aussi l'audio du système » en bas de la fenêtre de Chrome.");
     }
     const ctx = new AudioContext({ sampleRate: 48000 });
     let id = "";
@@ -188,7 +190,7 @@ export const SoundStudio: React.FC<{ notify: (m: string) => void }> = ({ notify 
   return (
     <section className="space-y-3 rounded-xl border border-zinc-800 p-3">
       <h2 className="font-semibold">🎚️ Son studio : le son d'un onglet ou du PC, sans micro</h2>
-      <p className="text-xs text-zinc-400">Le son est pris à la source, donc sans bruit de fond, et gardé sans compression (WAV 48 kHz stéréo). Lance l'enregistrement, choisis l'onglet qui joue le son et coche « Partager aussi l'audio de l'onglet ». Tu peux ensuite changer d'onglet ou de fenêtre : ça continue.</p>
+      <p className="text-xs text-zinc-400">Le son est pris à la source, donc sans bruit de fond, et gardé sans compression (WAV 48 kHz stéréo). Lance l'enregistrement, choisis « Écran entier » et coche « Partager aussi l'audio du système » : tout ce que joue le PC est enregistré, quel que soit l'onglet où tu vas ensuite. (Si tu choisis un onglet précis, seul le son de cet onglet-là est pris.)</p>
       <div className="flex flex-wrap items-center gap-2">
         <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du son" disabled={recording} className={inputCls + " max-w-xs"} />
         <label className="flex items-center gap-1 text-xs text-zinc-300">
