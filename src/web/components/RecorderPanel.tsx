@@ -15,6 +15,12 @@ const PRESETS: { label: string; w: number; h: number; aspect: Aspect }[] = [
 
 const ratioOf = (a: Aspect) => (a === "9:16" ? 9 / 16 : a === "1:1" ? 1 : a === "16:9" ? 16 / 9 : null);
 
+// Reconnaissance vocale du navigateur (Chrome, Edge) : types minimaux.
+type SpeechRecEvent = { resultIndex: number; results: { length: number; [i: number]: { [j: number]: { transcript: string } } } };
+type SpeechRec = { lang: string; continuous: boolean; interimResults: boolean; onresult: ((e: SpeechRecEvent) => void) | null; onerror: ((e: { error: string }) => void) | null; onend: (() => void) | null; start: () => void; abort: () => void };
+type SpeechRecCtor = new () => SpeechRec;
+const normalize = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+
 export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notify }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
@@ -27,6 +33,19 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
   const [aspect, setAspect] = useState<Aspect>("9:16");
   const [out, setOut] = useState({ w: 1080, h: 1920 });
   const [mic, setMic] = useState(false);
+  // Arrêt sans cliquer : mot dit à voix haute, silence prolongé (fin d'une musique), durée fixée. Choix gardés d'une fois sur l'autre.
+  const [auto, setAutoRaw] = useState<{ word: string; silenceS: number; maxMin: number }>(() => {
+    try {
+      return { word: "", silenceS: 0, maxMin: 0, ...JSON.parse(localStorage.getItem("rehook.recorder.auto") ?? "{}") };
+    } catch {
+      return { word: "", silenceS: 0, maxMin: 0 };
+    }
+  });
+  const setAuto = (a: typeof auto) => {
+    setAutoRaw(a);
+    try { localStorage.setItem("rehook.recorder.auto", JSON.stringify(a)); } catch { /* stockage indisponible */ }
+  };
+  const [autoNote, setAutoNote] = useState("");
   const [fps, setFps] = useState(30);
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -192,11 +211,12 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
     };
     // Le rythme des images vient d'un fil à part : quand on travaille dans une autre fenêtre ou un autre onglet,
     // Chrome ralentit les minuteries de la page à une par seconde, et la vidéo saccadait.
+    let watch: () => void = () => {};
     let ticker: Worker | null = null;
     try {
       const code = `let t=null;onmessage=e=>{clearInterval(t);if(e.data>0)t=setInterval(()=>postMessage(0),e.data)}`;
       ticker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
-      ticker.onmessage = () => { if (alive) paint(); };
+      ticker.onmessage = () => { if (alive) { paint(); watch(); } };
       ticker.postMessage(1000 / fps);
     } catch {
       ticker = null;
@@ -205,6 +225,7 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
       const draw = () => {
         if (!alive) return;
         paint();
+        watch();
         setTimeout(draw, 1000 / fps);
       };
       draw();
@@ -215,16 +236,22 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
     const audioTracks: MediaStreamTrack[] = [];
     const audioCtx = new AudioContext();
     const dest = audioCtx.createMediaStreamDestination();
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
     let hasAudio = false;
     if (stream.getAudioTracks().length) {
-      audioCtx.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(dest);
+      const srcNode = audioCtx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+      srcNode.connect(dest);
+      srcNode.connect(analyser);
       hasAudio = true;
     }
     if (mic) {
       try {
         const m = await navigator.mediaDevices.getUserMedia({ audio: true });
         audioTracks.push(...m.getAudioTracks());
-        audioCtx.createMediaStreamSource(m).connect(dest);
+        const micNode = audioCtx.createMediaStreamSource(m);
+        micNode.connect(dest);
+        micNode.connect(analyser);
         hasAudio = true;
       } catch {
         notify("Micro indisponible");
@@ -295,6 +322,64 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
     setBlobUrl(null);
     setElapsed(0);
     rec.start(2000);
+
+    // ---- Arrêt sans cliquer ----
+    const cfg = auto;
+    const t0 = Date.now();
+    const level = new Uint8Array(analyser.fftSize);
+    let heardSound = false;
+    let quietSince = 0;
+    let checks = 0;
+    const stopBecause = (why: string) => {
+      if (rec.state !== "recording") return;
+      setAutoNote(why);
+      notify(why);
+      rec.stop();
+    };
+    watch = () => {
+      // Appelé à chaque image par le fil à part : on vérifie une fois par seconde environ, même onglet en arrière-plan.
+      if (++checks % Math.max(1, Math.round(fps)) !== 0 || rec.state !== "recording") return;
+      if (cfg.maxMin > 0 && Date.now() - t0 >= cfg.maxMin * 60_000) return stopBecause(`Arrêt automatique : ${cfg.maxMin} min atteintes.`);
+      if (cfg.silenceS > 0 && hasAudio) {
+        analyser.getByteTimeDomainData(level);
+        let peak = 0;
+        for (const v of level) peak = Math.max(peak, Math.abs(v - 128));
+        if (peak > 3) {
+          heardSound = true;
+          quietSince = 0;
+        } else if (heardSound) {
+          if (!quietSince) quietSince = Date.now();
+          else if (Date.now() - quietSince >= cfg.silenceS * 1000) stopBecause(`Arrêt automatique : ${cfg.silenceS} s de silence.`);
+        }
+      }
+    };
+    const word = normalize(cfg.word);
+    const SR = (window as unknown as { SpeechRecognition?: SpeechRecCtor; webkitSpeechRecognition?: SpeechRecCtor }).SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: SpeechRecCtor }).webkitSpeechRecognition;
+    if (word && SR) {
+      const listen = () => {
+        if (rec.state !== "recording") return;
+        const sr = new SR();
+        sr.lang = "fr-FR";
+        sr.continuous = true;
+        sr.interimResults = true;
+        sr.onresult = (e) => {
+          let heard = "";
+          for (let i = e.resultIndex; i < e.results.length; i++) heard += " " + e.results[i][0].transcript;
+          if (normalize(heard).includes(word)) {
+            try { sr.abort(); } catch { /* déjà arrêté */ }
+            stopBecause(`Arrêt à la voix : « ${cfg.word.trim()} » entendu.`);
+          }
+        };
+        sr.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") notify("Mot magique : micro refusé, l'écoute de la voix est coupée."); };
+        // Chrome coupe l'écoute de lui-même au bout d'un moment : on la relance tant que ça enregistre.
+        sr.onend = () => setTimeout(listen, 300);
+        try { sr.start(); } catch { /* écoute déjà en cours */ }
+      };
+      listen();
+    } else if (word) {
+      notify("Mot magique indisponible dans ce navigateur (il faut Chrome ou Edge).");
+    }
+    setAutoNote("");
     setRecording(true);
   };
 
@@ -450,6 +535,28 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
             <label className="mt-6 flex items-center gap-2 text-sm">
               <input type="checkbox" checked={mic} onChange={(e) => setMic(e.target.checked)} className="accent-green-500" /> Micro
             </label>
+          </div>
+          <div className="mt-3 space-y-2 border-t border-zinc-800 pt-3">
+            <div className="text-sm font-medium">Arrêter sans cliquer</div>
+            <Field label="Mot magique (dit à voix haute)" hint="Dès que le micro entend ce mot, l'enregistrement s'arrête. Chrome ou Edge ; la voix passe par le service de reconnaissance du navigateur.">
+              <input value={auto.word} onChange={(e) => setAuto({ ...auto, word: e.target.value })} placeholder="ex. terminé" disabled={recording} className={inputCls} />
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Après un silence de">
+                <select value={auto.silenceS} onChange={(e) => setAuto({ ...auto, silenceS: Number(e.target.value) })} disabled={recording} className={inputCls}>
+                  <option value={0}>Jamais</option>
+                  <option value={3}>3 secondes</option>
+                  <option value={5}>5 secondes</option>
+                  <option value={10}>10 secondes</option>
+                  <option value={30}>30 secondes</option>
+                </select>
+              </Field>
+              <Field label="Au bout de (minutes)">
+                <input type="number" min={0} value={auto.maxMin || ""} onChange={(e) => setAuto({ ...auto, maxMin: Math.max(0, Number(e.target.value)) })} placeholder="jamais" disabled={recording} className={inputCls} />
+              </Field>
+            </div>
+            <p className="text-xs text-zinc-500">Le silence sert pour une musique : l'enregistrement s'arrête tout seul quand elle est finie. Tout marche avec l'onglet Rehook en arrière-plan, et la vidéo est déjà sauvegardée.</p>
+            {autoNote ? <p className="text-xs text-green-300">{autoNote}</p> : null}
           </div>
           <p className="mt-2 text-xs text-zinc-500">La zone verte est recadrée et mise à l'échelle vers la taille de sortie. Le son du système est pris si le navigateur le propose (onglet ou écran entier sur Windows).</p>
         </div>
