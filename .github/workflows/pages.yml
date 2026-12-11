@@ -66,6 +66,8 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@v4
         continue-on-error: true
-      # La publication rate parfois sans raison côté GitHub : second essai.
+      # La publication rate parfois parce que GitHub n'a pas encore rangé le paquet : second essai après 30 secondes.
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 30
       - if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
