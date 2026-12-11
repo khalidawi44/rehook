@@ -132,7 +132,7 @@ export type SubtitleStyle = {
   y?: number;
 };
 export type TextItem = { id: string; text: string; start: number; end: number; x: number; y: number; size: number; color: string; font: string; animation: "none" | "pop" | "fade" };
-export type MusicTrack = { file: string; name: string; durationS: number | null; url: string; bpm: number | null };
+export type MusicTrack = { cover?: string | null; file: string; name: string; durationS: number | null; url: string; bpm: number | null };
 export type MusicOptions = { file: string; volume?: number; startS?: number; fadeInS?: number; fadeOutS?: number; duck?: boolean };
 export type MontageRequest = {
   name?: string;
@@ -339,6 +339,16 @@ export const api = {
   retryJob: (id: number, options: JobOptions) => req<Job>(`/api/jobs/${id}/retry`, { method: "POST", body: JSON.stringify(options) }),
   deleteJob: (id: number) => req<{ ok: boolean }>(`/api/jobs/${id}`, { method: "DELETE" }),
   music: () => req<MusicTrack[]>("/api/music"),
+  soundBegin: (name: string, rate: number, channels: number) => req<{ id: string }>("/api/sounds/live", { method: "POST", body: JSON.stringify({ name, rate, channels }) }),
+  soundChunk: async (id: string, chunk: ArrayBuffer) => {
+    const r = await fetch(`/api/sounds/live/${id}/chunk`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: chunk });
+    if (!r.ok) throw new Error(`Erreur ${r.status}`);
+  },
+  soundFinish: (id: string, name: string) => req<{ file: string; name: string; url: string; durationS: number }>(`/api/sounds/live/${id}/finish`, { method: "POST", body: JSON.stringify({ name }) }),
+  soundCover: async (file: string, image: Blob) => {
+    const r = await fetch(`/api/music/${encodeURIComponent(file)}/cover`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: image });
+    if (!r.ok) throw new Error("Image refusée");
+  },
   uploadMusic: async (blob: Blob, name: string) => {
     const r = await fetch(`/api/music?name=${encodeURIComponent(name)}`, { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob });
     const body = await r.json().catch(() => ({}));

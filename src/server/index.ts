@@ -1,4 +1,5 @@
 // API Rehook + fichiers statiques (interface compilée, miniatures, rendus).
+import { appendSound, beginSound, finishSound, recoverSounds, saveSoundCover } from "./sounds.js";
 import "./env.js";
 import os from "node:os";
 import fs from "node:fs";
@@ -27,7 +28,7 @@ import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
 import { ensureSourceFile } from "./recreate/analyze.js";
-import { CLIP_EFFECTS, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
+import { MUSIC_DIR, CLIP_EFFECTS, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -692,6 +693,31 @@ app.get(
 
 // ---- Musique -----------------------------------------------------------------
 
+// Son studio : PCM reçu pendant l'enregistrement, rangé en WAV à la fin.
+app.post("/api/sounds/live", (req, res) => res.json(beginSound(String(req.body?.name ?? ""), Number(req.body?.rate ?? 48000), Number(req.body?.channels ?? 2))));
+app.post("/api/sounds/live/:id/chunk", express.raw({ type: () => true, limit: "200mb" }), (req, res) => {
+  const body = req.body as Buffer;
+  if (!Buffer.isBuffer(body) || !body.length) return void res.status(400).json({ error: "Morceau vide" });
+  if (!appendSound(String(req.params.id), body)) return void res.status(404).json({ error: "Enregistrement inconnu" });
+  res.json({ ok: true });
+});
+app.post(
+  "/api/sounds/live/:id/finish",
+  asyncRoute(async (req, res) => {
+    const r = await finishSound(String(req.params.id), String(req.body?.name ?? ""));
+    if (!r) return void res.status(404).json({ error: "Enregistrement vide ou inconnu" });
+    res.json(r);
+  }),
+);
+app.post("/api/music/:file/cover", express.raw({ type: () => true, limit: "20mb" }), (req, res) => {
+  if (!saveSoundCover(String(req.params.file), req.body as Buffer)) return void res.status(404).json({ error: "Son introuvable" });
+  res.json({ ok: true });
+});
+app.get("/api/music/:file/cover", (req, res) => {
+  const f = path.join(MUSIC_DIR, path.basename(String(req.params.file)) + ".cover");
+  if (!fs.existsSync(f)) return void res.status(404).end();
+  res.sendFile(f, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-cache" } });
+});
 app.get("/api/music", asyncRoute(async (_req, res) => void res.json(await listMusic())));
 app.post(
   "/api/music",
@@ -1032,6 +1058,7 @@ app.listen(port, () => {
   const settings = getSettings();
   scheduleRefresh();
   scheduleUpdateChecks(busy);
+  recoverSounds().catch((e) => console.error("[rehook] reprise des sons :", (e as Error).message));
   try {
     recoverCaptures();
   } catch (e) {

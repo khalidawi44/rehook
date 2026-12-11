@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { inputCls } from "./Modal";
+import { IS_STATIC } from "../staticApi";
+import { SoundStudio } from "./SoundStudio";
 
 // Studio du téléphone : sons et enregistrements d'écran gardés sur l'appareil (base locale du navigateur),
 // nommés, illustrés par une image. Aucun serveur : ça marche aussi dans la version en ligne.
@@ -310,6 +312,7 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
+      {!IS_STATIC && typeof navigator.mediaDevices?.getDisplayMedia === "function" ? <SoundStudio notify={notify} /> : null}
       <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom du prochain enregistrement (facultatif)" className={inputCls} />
       {busy ? <div className="rounded-lg bg-zinc-800 p-2 text-sm text-zinc-200">{busy}…</div> : null}
 

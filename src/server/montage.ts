@@ -175,7 +175,7 @@ function musicMeta(f: string): { bpm?: number | null; durationS?: number | null 
 
 export async function listMusic() {
   const files = fs.readdirSync(MUSIC_DIR).filter((f) => /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(f));
-  const out: { file: string; name: string; durationS: number | null; url: string; bpm: number | null }[] = [];
+  const out: { cover: string | null; file: string; name: string; durationS: number | null; url: string; bpm: number | null }[] = [];
   for (const f of files) {
     let meta = musicMeta(f);
     if (meta.bpm === undefined) {
@@ -183,7 +183,7 @@ export async function listMusic() {
       meta = { bpm: await detectBpm(full), durationS: await mediaDuration(full) };
       fs.writeFileSync(full + ".json", JSON.stringify(meta));
     }
-    out.push({ file: f, name: f.replace(/\.[^.]+$/, ""), durationS: meta.durationS ?? (await mediaDuration(path.join(MUSIC_DIR, f))), url: `/public/music/${encodeURIComponent(f)}`, bpm: meta.bpm ?? null });
+    out.push({ cover: fs.existsSync(path.join(MUSIC_DIR, f + ".cover")) ? `/api/music/${encodeURIComponent(f)}/cover` : null, file: f, name: f.replace(/\.[^.]+$/, ""), durationS: meta.durationS ?? (await mediaDuration(path.join(MUSIC_DIR, f))), url: `/public/music/${encodeURIComponent(f)}`, bpm: meta.bpm ?? null });
   }
   return out;
 }
@@ -208,6 +208,7 @@ export function deleteMusic(file: string): boolean {
   if (!fs.existsSync(p)) return false;
   fs.rmSync(p, { force: true });
   fs.rmSync(p + ".json", { force: true });
+  fs.rmSync(p + ".cover", { force: true });
   return true;
 }
 
