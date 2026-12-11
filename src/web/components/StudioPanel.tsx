@@ -99,6 +99,18 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
   const [elapsed, setElapsed] = useState(0);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState("");
+  // Arrêt tout seul quand le son s'arrête (3 secondes par défaut), choix gardé.
+  const [silenceS, setSilenceRaw] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem("rehook.studio.silence") ?? 3);
+    } catch {
+      return 3;
+    }
+  });
+  const setSilence = (n: number) => {
+    setSilenceRaw(n);
+    try { localStorage.setItem("rehook.studio.silence", String(n)); } catch { /* stockage indisponible */ }
+  };
   const recRef = useRef<MediaRecorder | null>(null);
   const urls = useRef(new Map<Blob, string>());
   const urlOf = (b: Blob) => {
@@ -151,12 +163,49 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
       // Écrit au fur et à mesure : rien n'attend le bouton Stop.
       if (rec.state === "recording") save(true).catch(() => {});
     };
+    // Écoute du niveau : dès qu'il y a eu du son puis plus rien pendant la durée choisie, on arrête.
+    let watcher: ReturnType<typeof setInterval> | null = null;
+    let actx: AudioContext | null = null;
+    let autoStopped = false;
+    if (silenceS > 0) {
+      try {
+        const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        actx = new Ctx();
+        actx.resume().catch(() => {});
+        const an = actx.createAnalyser();
+        an.fftSize = 2048;
+        actx.createMediaStreamSource(stream).connect(an);
+        const buf = new Float32Array(an.fftSize);
+        let loudest = 0;
+        let quietSince = 0;
+        watcher = setInterval(() => {
+          if (rec.state !== "recording") return;
+          an.getFloatTimeDomainData(buf);
+          let sum = 0;
+          for (const v of buf) sum += v * v;
+          const rms = Math.sqrt(sum / buf.length);
+          loudest = Math.max(loudest, rms);
+          // « Silence » : très en dessous de ce qu'on a entendu de plus fort (un micro n'est jamais à zéro).
+          const quiet = loudest > 0.02 && rms < Math.max(0.008, loudest * 0.12);
+          if (!quiet) quietSince = 0;
+          else if (!quietSince) quietSince = Date.now();
+          else if (Date.now() - quietSince >= silenceS * 1000) {
+            autoStopped = true;
+            rec.stop();
+          }
+        }, 200);
+      } catch {
+        watcher = null;
+      }
+    }
     rec.onstop = async () => {
+      if (watcher) clearInterval(watcher);
+      actx?.close().catch(() => {});
       stream.getTracks().forEach((t) => t.stop());
       setRecording(false);
       try {
         await save(false);
-        notify(`« ${label} » enregistré sur l'appareil.`);
+        notify(autoStopped ? `Le son s'est arrêté : « ${label} » enregistré sur l'appareil.` : `« ${label} » enregistré sur l'appareil.`);
         setName("");
       } catch (e) {
         notify("Sauvegarde impossible : " + (e as Error).message);
@@ -292,6 +341,16 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
             <input type="file" accept="audio/*" multiple className="hidden" onChange={(e) => { importFiles(e.target.files, "son"); e.target.value = ""; }} />
           </label>
         </div>
+        <label className="flex items-center gap-2 text-sm">
+          Arrêt tout seul après
+          <select value={silenceS} onChange={(e) => setSilence(Number(e.target.value))} disabled={recording} className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm">
+            <option value={0}>jamais</option>
+            <option value={3}>3 secondes</option>
+            <option value={5}>5 secondes</option>
+            <option value={10}>10 secondes</option>
+          </select>
+          sans son
+        </label>
         <p className="text-[11px] text-zinc-500">Le micro prend la voix et ce qu'on entend autour. Pour le son exact joué par le téléphone, fais un enregistrement d'écran puis « Extraire le son ».</p>
         {list("son")}
       </section>
