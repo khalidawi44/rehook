@@ -8,6 +8,7 @@ import { IdeasPanel } from "./components/IdeasPanel";
 import { FeedPanel } from "./components/FeedPanel";
 import { ChannelSwitcher } from "./components/ChannelSwitcher";
 import { StudioPanel } from "./components/StudioPanel";
+import { HomePanel } from "./components/HomePanel";
 import { IS_STATIC } from "./staticApi";
 import { PlanningPanel } from "./components/PlanningPanel";
 import { VideoCard } from "./components/VideoCard";
@@ -18,7 +19,7 @@ import { AccountsPanel } from "./components/AccountsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { ImportModal } from "./components/ImportModal";
 
-type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio";
+type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio" | "home";
 
 const PERIODS = [
   { k: "24h", l: "24 h" },
@@ -28,7 +29,7 @@ const PERIODS = [
 ];
 
 export const App: React.FC = () => {
-  const [tab, setTab] = useState<Tab>("viral");
+  const [tab, setTab] = useState<Tab>("home");
   const [period, setPeriod] = useState("7d");
   const [duration, setDuration] = useState("all");
   const [sort, setSort] = useState("views");
@@ -64,6 +65,10 @@ export const App: React.FC = () => {
   const [showMore, setShowMore] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [channelName, setChannelName] = useState("");
+  useEffect(() => {
+    api.channels().then((r) => setChannelName(r.channels.find((c) => c.id === r.active)?.name ?? "")).catch(() => {});
+  }, []);
   const [notifPermission, setNotifPermission] = useState<string>(typeof Notification !== "undefined" ? Notification.permission : "unsupported");
   const [toast, setToast] = useState<string | null>(null);
   const [updating, setUpdating] = useState<{ log: string[]; phase: string; error: string | null } | null>(null);
@@ -250,7 +255,7 @@ export const App: React.FC = () => {
       <header className="sticky top-0 z-20 lg:static border-b border-zinc-800 bg-zinc-950/90 pt-[env(safe-area-inset-top)] backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-2 sm:flex-wrap sm:gap-4 sm:px-4 sm:py-3">
           <div className="flex items-center gap-2">
-            <img src="icons/rehook.svg" alt="" className="h-8 w-8 rounded-lg sm:h-10 sm:w-10 sm:rounded-xl" />
+            <img src="icons/rehook.svg" alt="Accueil" title="Accueil" onClick={() => setTab("home")} className="h-8 w-8 cursor-pointer rounded-lg sm:h-10 sm:w-10 sm:rounded-xl" />
             <span className="brand-word hidden text-2xl uppercase text-white min-[420px]:inline">Rehook</span>
           </div>
           <div className="hidden flex-wrap gap-2 sm:flex">
@@ -329,6 +334,9 @@ export const App: React.FC = () => {
           ) : null}
         </div>
         <nav className="scrollbar-thin -mx-3 hidden items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-zinc-800 px-3 text-sm sm:mx-0 sm:flex sm:flex-wrap sm:px-0">
+          <TabBtn active={tab === "home"} onClick={() => setTab("home")}>
+            🏠 Accueil
+          </TabBtn>
           <TabBtn active={tab === "feed"} onClick={() => setTab("feed")}>
             📺 Fil
           </TabBtn>
@@ -511,6 +519,18 @@ export const App: React.FC = () => {
         {tab === "jobs" ? <JobsPanel jobs={jobs} reload={loadJobs} notify={notify} /> : null}
         {tab === "recorder" ? <RecorderPanel notify={notify} /> : null}
         {tab === "studio" ? <StudioPanel notify={notify} /> : null}
+        {tab === "home" ? (
+          <HomePanel
+            channel={channelName}
+            counts={{ viral: stats?.viralAll, total: stats?.total, followed: stats?.followed, alerts: stats?.unseenAlerts, jobs: jobs.length }}
+            go={(t) => {
+              if (t === "import") return setShowImport(true);
+              setTab(t);
+              window.scrollTo(0, 0);
+              if (t === "alerts") api.alertsSeen().then(loadStats).catch(() => {});
+            }}
+          />
+        ) : null}
         {tab === "montage" ? <MontagePanel notify={notify} /> : null}
         {tab === "planning" ? <PlanningPanel notify={notify} /> : null}
         {tab === "alerts" ? (
@@ -531,9 +551,9 @@ export const App: React.FC = () => {
       <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-zinc-800 bg-zinc-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden">
         {(
           [
+            ["home", "🏠", "Accueil"],
             ["feed", "📺", "Fil"],
             ["viral", "🔥", "Viral"],
-            ["followed", "👥", "Suivis"],
             IS_STATIC ? ["saved", "💾", "Gardées"] : ["montage", "✂️", "Montage"],
           ] as [Tab, string, string][]
         ).map(([k, icon, label]) => (
@@ -542,7 +562,7 @@ export const App: React.FC = () => {
             {label}
           </button>
         ))}
-        <button onClick={() => setShowMore(!showMore)} className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${showMore || !["feed", "viral", "followed", IS_STATIC ? "saved" : "montage"].includes(tab) ? "text-green-400" : "text-zinc-400"}`}>
+        <button onClick={() => setShowMore(!showMore)} className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${showMore || !["home", "feed", "viral", IS_STATIC ? "saved" : "montage"].includes(tab) ? "text-green-400" : "text-zinc-400"}`}>
           <span className="text-xl leading-none">☰</span>
           Plus
           {stats?.unseenAlerts ? <span className="absolute right-4 top-1 h-2.5 w-2.5 rounded-full bg-red-500" /> : null}
@@ -554,6 +574,7 @@ export const App: React.FC = () => {
             <div className="grid grid-cols-3 gap-2 text-sm">
               {(
                 [
+                  ["followed", "👥", "Suivis"],
                   ["all", "🎞️", "Toutes les vidéos"],
                   ["saved", "💾", "Enregistrées"],
                   ["accounts", "📇", "Comptes"],
