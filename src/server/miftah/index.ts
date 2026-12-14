@@ -62,6 +62,7 @@ const EDGE_OF: Record<string, { v: string; rate: string; pitch?: string }> = {
 /** Passages qu'on peut remplacer par une voix importée (enregistrement perso, voix faite ailleurs). */
 export const IMPORT_KEYS = ["verset", "question", "hadith", "suite", "site"] as const;
 export const VOIX_DIR = path.join(PUBLIC_DIR, "miftah-voix");
+export const CLIPS_DIR = path.join(PUBLIC_DIR, "miftah-clips");
 export type MiftahVoice = keyof typeof VOICES | "grand-pere-doux";
 
 // Mots qui signalent un être vivant à l'écran (personnes, animaux) : clip écarté d'office.
@@ -141,6 +142,15 @@ async function getJson<T>(url: string, cacheName?: string): Promise<T> {
 }
 async function download(url: string, dest: string, maxMb = 120): Promise<void> {
   if (fs.existsSync(dest) && fs.statSync(dest).size > 0) return;
+  // Fichier déjà dans data/public (clips préparés ou importés) : simple copie.
+  const local = url.match(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/public\/(.+)$/);
+  if (local) {
+    const f = path.join(PUBLIC_DIR, decodeURIComponent(local[1]));
+    if (!f.startsWith(PUBLIC_DIR) || !fs.existsSync(f)) throw new Error("clip local introuvable : " + local[1]);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(f, dest);
+    return;
+  }
   const r = await fetch(url.replace(/^http:/, "https:").replace(/ /g, "%20"), { headers: { "User-Agent": "Rehook-Miftah" } });
   if (!r.ok) throw new Error(`téléchargement ${r.status} : ${url}`);
   const len = Number(r.headers.get("content-length") || 0);
@@ -341,8 +351,11 @@ async function visualFor(dir: string, rel: string, name: string, clip: { url: st
     const ext = c.kind === "video" ? ".mp4" : path.extname(new URL(src).pathname) || ".jpg";
     const f = path.join(dir, name + ext);
     await download(src, f);
-    const credit = `${c.title ?? path.basename(src)} (NASA, domaine public) : ${src}`;
-    if (c.kind === "image") {
+    // Clip local (préparé dans data/public) : le titre porte déjà la source d'origine.
+    const credit = /^https?:\/\/(localhost|127\.0\.0\.1)/.test(src) ? c.title ?? path.basename(src) : `${c.title ?? path.basename(src)} (NASA, domaine public) : ${src}`;
+    // Règle de Fabrice (14/12/2026) : des vidéos, jamais d'images fixes.
+    if (c.kind === "image") throw new Error("image fixe refusée : uniquement des vidéos");
+    if (c.kind !== "video") {
       if (auto) {
         const small = path.join(dir, name + "-ctrl.jpg");
         await ffmpeg(["-i", f, "-vf", "scale=360:-2", "-q:v", "5", small]);
@@ -366,7 +379,7 @@ async function visualFor(dir: string, rel: string, name: string, clip: { url: st
   try {
     if (clip) return await tryOne(clip);
     if (query.trim()) {
-      for (const kind of ["video", "image"] as const) {
+      for (const kind of ["video"] as const) {
         const hits = (await nasaSearch(query, kind)).filter((h) => !h.living);
         for (const h of hits.slice(0, 4)) {
           try {
@@ -376,12 +389,23 @@ async function visualFor(dir: string, rel: string, name: string, clip: { url: st
           }
         }
       }
-      log(`aucune image NASA pour « ${query} » : fond uni`);
+      // Aucune vidéo pour cette recherche : on prend une vidéo de secours (Terre vue de l'espace), jamais une photo.
+      for (const q of ["earth from space station", "earth view ISS", "ocean from space"]) {
+        for (const h of (await nasaSearch(q, "video")).filter((x) => !x.living).slice(0, 4)) {
+          try {
+            log(`aucune vidéo pour « ${query} » : vidéo de secours « ${h.title} »`);
+            return await tryOne({ url: h.url, kind: "video", title: h.title }, true);
+          } catch (e) {
+            log(`secours : ${(e as Error).message}`);
+          }
+        }
+      }
+      throw new Error(`aucune vidéo NASA trouvée pour « ${query} »`);
     }
   } catch (e) {
-    log(`image ${name} : ${(e as Error).message}`);
+    throw new Error(`plan ${name} : ${(e as Error).message}`);
   }
-  return empty;
+  throw new Error(`plan ${name} : aucune vidéo choisie ni recherche`);
 }
 
 // ---------- verset (données de miftahcoran.fr, audio everyayah) ----------
@@ -540,7 +564,7 @@ async function run(job: MiftahJob) {
   }
   const vq = req.verseQuery.trim();
   const verseVisual = /^https?:\/\//.test(vq)
-    ? await visualFor(dir, rel, "plan-verset", { url: vq, kind: /\/video\//.test(vq) ? "video" : "image" }, "", log, credits)
+    ? await visualFor(dir, rel, "plan-verset", { url: vq, kind: "video" }, "", log, credits)
     : vq
       ? await visualFor(dir, rel, "plan-verset", null, vq, log, credits)
       : visuals[visuals.length - 1];
@@ -683,13 +707,13 @@ const DraftSchema = z.object({
   warnings: z.string().describe("Ce qui reste à vérifier ou les avis divergents à présenter"),
 });
 const DRAFT_SYSTEM = `Tu écris le texte d'une vidéo courte (60 à 120 s) pour Miftâh, une appli gratuite pour apprendre l'arabe du Coran.
-La voix est celle d'un grand-père sage et rassurant qui parle à son petit-enfant : phrases courtes, simples, chaleureuses, en français de France.
+La voix est calme, sage et rassurante : phrases courtes, simples, chaleureuses, en français de France. Elle parle à tout le monde : jamais « mon enfant », « mon petit » ni aucune apostrophe de ce genre.
 Règles absolues :
 - Ne jamais inventer : chaque fait scientifique doit être exact, connu, et listé dans sources avec une source vérifiable. Si tu n'es pas sûr, ne le dis pas.
 - Sujet « miracle scientifique » ou discuté : présenter les avis sans trancher (certains savants y voient..., d'autres rappellent que...).
 - Ne jamais citer le Coran de mémoire dans la narration : le verset sera récité et traduit à part (traduction Rachid Maach).
 - Aucun tiret long, aucune formule creuse, aucune mention d'une IA.
-- Les requêtes d'images sont pour la photothèque NASA : paysages, Terre vue de l'espace, planètes, nuages, mer, montagnes. Jamais de personne ni d'animal.
+- Uniquement des vidéos, jamais d'images fixes. Les requêtes sont pour les vidéos NASA : paysages, Terre vue de l'espace, planètes, nuages, mer, montagnes. Jamais de personne ni d'animal.
 - La question finale n'est ni difficile ni bête : elle fait réfléchir et donne envie de commenter.
 - 5 à 7 scènes, chacune 1 à 3 phrases. verseIntro annonce le verset en une phrase.`;
 
@@ -740,7 +764,7 @@ export function registerMiftah(app: Express) {
   });
   app.post("/api/miftah/voice-test", async (req, res) => {
     try {
-      const text = String(req.body?.text || "Mon enfant, viens t'asseoir près de moi. Regarde le ciel cette nuit : chaque étoile est un signe.").slice(0, 600);
+      const text = String(req.body?.text || "Regarde le ciel cette nuit : chaque étoile est un signe. Prends le temps d'y réfléchir.").slice(0, 600);
       const voice = (String(req.body?.voice || "naturelle") as MiftahVoice) in VOICES ? (String(req.body?.voice || "naturelle") as MiftahVoice) : "naturelle";
       const dir = path.join(PUB, "essais");
       const name = `essai-${voice}-${Date.now()}`;
@@ -763,12 +787,40 @@ export function registerMiftah(app: Express) {
   app.post("/api/miftah/render", (req, res) => {
     const parsed = MiftahRequest.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join(".")} : ${i.message}`).join(" ; ") });
+    const img = parsed.data.scenes.findIndex((x) => x.clip?.kind === "image" || (!x.clip && !x.query.trim()));
+    if (img >= 0) return res.status(400).json({ error: `Scène ${img + 1} : il faut une vidéo (choisie ou une recherche). Les images fixes ne sont pas acceptées.` });
+    if (/^https?:\/\/.*\/image\//.test(parsed.data.verseQuery)) return res.status(400).json({ error: "Plan du verset : il faut une vidéo, pas une image fixe." });
     const id = (jobs.reduce((m, j) => Math.max(m, j.id), 0) || 0) + 1;
     const job: MiftahJob = { id, createdAt: Date.now(), status: "attente", step: "En attente", progress: 0, log: [], request: parsed.data };
     jobs.unshift(job);
     saveJobs();
     void pump();
     res.json(job);
+  });
+  // Mes vidéos : clips préparés ou importés (domaine public ou tournés par Fabrice), réutilisables dans toutes les scènes.
+  app.get("/api/miftah/clips", async (_req, res) => {
+    fs.mkdirSync(CLIPS_DIR, { recursive: true });
+    const files = fs.readdirSync(CLIPS_DIR).filter((f) => /\.(mp4|mov|webm|m4v)$/i.test(f) && !f.includes(".tmp."));
+    const meta = (f: string) => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(CLIPS_DIR, f + ".json"), "utf8")) as { title?: string; source?: string };
+      } catch {
+        return {};
+      }
+    };
+    res.json({ files: files.map((f) => ({ name: f, url: `/public/miftah-clips/${encodeURIComponent(f)}`, ...meta(f) })) });
+  });
+  app.post("/api/miftah/clips", express.raw({ type: () => true, limit: "1gb" }), (req, res) => {
+    const base = String(req.query.name || "clip.mp4").normalize("NFC").replace(/[^\p{L}\p{N}._ -]/gu, "_").slice(-120);
+    if (!/\.(mp4|mov|webm|m4v)$/i.test(base)) return res.status(400).json({ error: "Format vidéo attendu (mp4, mov, webm)" });
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "Fichier vide" });
+    fs.mkdirSync(CLIPS_DIR, { recursive: true });
+    let name = base;
+    for (let k = 2; fs.existsSync(path.join(CLIPS_DIR, name)); k++) name = base.replace(/(\.[^.]+)$/, ` (${k})$1`);
+    fs.writeFileSync(path.join(CLIPS_DIR, name), req.body);
+    const source = String(req.query.source || "").slice(0, 300);
+    fs.writeFileSync(path.join(CLIPS_DIR, name + ".json"), JSON.stringify({ title: name, source: source || "Vidéo importée" }));
+    res.json({ name, url: `/public/miftah-clips/${encodeURIComponent(name)}` });
   });
   // Voix importées : un fichier audio par passage (ton enregistrement, ou une voix faite ailleurs).
   app.get("/api/miftah/voix", (_req, res) => {

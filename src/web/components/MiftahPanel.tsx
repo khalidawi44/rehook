@@ -26,6 +26,7 @@ type Form = {
   imports: Record<string, string>;
 };
 type VoixFile = { name: string; url: string; size: number };
+type ClipFile = { name: string; url: string; title?: string; source?: string };
 type Hit = { id: string; title: string; kind: "video" | "image"; thumb: string | null; url: string; living: boolean };
 type Job = {
   id: number;
@@ -111,6 +112,26 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
   const [sel, setSel] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [voix, setVoix] = useState<VoixFile[]>([]);
+  const [clips, setClips] = useState<ClipFile[]>([]);
+  const [clipsFor, setClipsFor] = useState<number | null>(null);
+  const loadClips = () => call<{ files: ClipFile[] }>("/api/miftah/clips").then((r) => setClips(r.files)).catch(() => {});
+  useEffect(() => { loadClips(); }, []);
+  const pickClip = (i: number, c: ClipFile) => setScene(i, { clip: { url: location.origin + c.url, kind: "video", title: c.source ? `${c.title ?? c.name} : ${c.source}` : c.title ?? c.name, thumb: null } });
+  const uploadClip = async (i: number, file: File) => {
+    const source = prompt("D'où vient cette vidéo ? (ex. tournée par moi, NASA domaine public + adresse)", "Tournée par moi") ?? "";
+    setBusy("clip" + i);
+    try {
+      const r = await fetch(`/api/miftah/clips?name=${encodeURIComponent(file.name)}&source=${encodeURIComponent(source)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      const j = (await r.json()) as { name?: string; url?: string; error?: string };
+      if (!r.ok || !j.name || !j.url) throw new Error(j.error || `Erreur ${r.status}`);
+      await loadClips();
+      pickClip(i, { name: j.name, url: j.url, title: j.name, source });
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
   const loadVoix = () => call<{ files: VoixFile[] }>("/api/miftah/voix").then((r) => setVoix(r.files)).catch(() => {});
   useEffect(() => { loadVoix(); }, []);
   const setImport = (k: string, name: string) => {
@@ -423,8 +444,8 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
                 <Field label="Image NASA (recherche en anglais)">
                   <div className="flex gap-1">
                     <input className={inputCls} value={s.query} placeholder="mountains from space" onChange={(e) => setScene(i, { query: e.target.value })} onKeyDown={(e) => e.key === "Enter" && search(i)} />
-                    <Btn onClick={() => search(i)} disabled={busy === "nasa" + i}>Vidéos</Btn>
-                    <Btn onClick={() => search(i, "image")} disabled={busy === "nasa" + i}>Photos</Btn>
+                    <Btn onClick={() => search(i)} disabled={busy === "nasa" + i}>Vidéos NASA</Btn>
+                    <Btn onClick={() => setClipsFor(clipsFor === i ? null : i)}>Mes vidéos</Btn>
                   </div>
                 </Field>
               </div>
@@ -441,8 +462,28 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
                 <Btn tone="stop" onClick={() => setScene(i, { clip: null })}>Retirer</Btn>
               </div>
             ) : (
-              <p className="mt-1 text-xs text-zinc-500">Sans choix, Rehook prend le premier résultat NASA de la recherche qui passe le contrôle « aucun être vivant ».</p>
+              <p className="mt-1 text-xs text-zinc-500">Uniquement des vidéos, jamais d'images fixes. Sans choix, Rehook prend la première vidéo NASA de la recherche qui passe le contrôle « aucun être vivant ».</p>
             )}
+            {clipsFor === i ? (
+              <div className="mt-2 rounded-lg border border-zinc-800 p-2">
+                <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+                  <span className="flex-1">Vidéos rangées dans E:\REHOOK\data\public\miftah-clips. Jamais d'image fixe, jamais d'être vivant.</span>
+                  <label className="cursor-pointer rounded-lg border border-zinc-700 px-2 py-1 hover:border-zinc-500">
+                    {busy === "clip" + i ? "Envoi…" : "Importer une vidéo"}
+                    <input type="file" accept="video/*,.mp4,.mov,.webm" className="hidden" onChange={(e) => { const fl = e.target.files?.[0]; e.target.value = ""; if (fl) uploadClip(i, fl); }} />
+                  </label>
+                </div>
+                {!clips.length ? <p className="text-xs text-zinc-500">Aucune vidéo pour l'instant.</p> : null}
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                  {clips.map((c) => (
+                    <button key={c.name} onClick={() => { pickClip(i, c); setClipsFor(null); }} className={`overflow-hidden rounded-lg border text-left text-[11px] ${s.clip?.url.endsWith(c.url) ? "border-green-500" : "border-zinc-800 hover:border-zinc-500"}`} title={c.source ?? c.name}>
+                      <video src={c.url + "#t=2"} muted preload="metadata" className="aspect-video w-full bg-zinc-900 object-cover" />
+                      <div className="line-clamp-2 p-1">{c.name.replace(/\.[^.]+$/, "")}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             {hits[i]?.length ? (
               <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
                 {hits[i]

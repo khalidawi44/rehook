@@ -145,3 +145,9 @@ Côté code :
 - Fabrice trouve la voix Yves trop robotique et trop lente. Voix par défaut : Rémy (fr-FR-RemyMultilingualNeural, Edge, gratuite), débit +4 %, sans effet ni changement de hauteur (juste le volume).
 - Autres choix : Rémy posé (-2 %), Henri, ElevenLabs (clé dans .env, permet de cloner sa propre voix), OpenAI (clé dans .env), ancienne Yves.
 - Voix importées : un fichier audio par passage (scène, phrase avant le verset, question, hadith, épisode suivant, écran du site), rangés dans data/public/miftah-voix ; silences coupés, volume égalisé.
+
+## Studio Miftâh : vidéos seulement (14/12/2026)
+- Fabrice : « c'est des vidéos que je veux, pas des images statiques ». Règle en dur dans le code (images refusées, secours = vidéo « Terre vue de l'espace ») et dans CLAUDE.md.
+- Fabrice ne veut plus « mon enfant » en début de narration.
+- Onglet Miftâh : bouton « Mes vidéos » par scène (clips de data/public/miftah-clips, import de ses propres vidéos avec leur source).
+- Source vérifiée de vidéos libres : https://eol.jsc.nasa.gov/BeyondThePhotography/CrewEarthObservationsVideos/ (time-lapses ISS, avec carton de titre au début et logo NASA à la fin à couper).

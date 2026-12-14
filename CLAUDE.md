@@ -21,3 +21,9 @@ Rehook est un outil personnel de veille TikTok, de recréation (Remotion) et de 
 
 ## Outils logiques d'office (demande de Fabrice, 14/12/2026)
 « Sois logique, construis à chaque fois pour me faciliter. » Pour tout outil du Montage ou de l'interface, prévoir sans attendre qu'il le demande : une sélection visible de ce qui est cliqué, Suppr qui supprime seulement cet élément, le glisser pour déplacer, les bords pour étirer, Ctrl+Z pour annuler, un nom lisible sur chaque élément, et le même geste partout pour la même action.
+
+## Studio Miftâh : obligations en dur (Fabrice, 14/12/2026)
+- Uniquement des vidéos dans les vidéos Miftâh, jamais d'images fixes (le serveur refuse `kind: "image"` et la recherche automatique ne prend que des vidéos). Ne jamais réintroduire de photo, même en secours.
+- Jamais « mon enfant », « mon petit » ni apostrophe de ce genre dans la narration ni dans le brouillon généré.
+- Voix naturelle (Rémy, sans effet) ou voix importée ; plus jamais Yves.
+- Clips préparés ou importés : `data/public/miftah-clips` (+ `.json` avec la source). Time-lapses ISS de NASA JSC Crew Earth Observations (eol.jsc.nasa.gov, domaine public) : couper les cartons de titre et le logo NASA de fin.
