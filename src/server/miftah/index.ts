@@ -43,8 +43,8 @@ export const RECITERS: Record<string, string> = {
   Abdul_Basit_Murattal_64kbps: "Abdul Basit",
 };
 export const VOICES = {
-  "grand-pere": "Grand-père (Yves, grave et lent)",
-  "grand-pere-doux": "Grand-père doux (Yves, moins grave)",
+  "grand-pere": "Grand-père (Yves, posé et naturel)",
+  "grand-pere-doux": "Grand-père, débit normal",
   tom: "Tom grand-père (Piper, si installé)",
 } as const;
 export type MiftahVoice = keyof typeof VOICES;
@@ -148,6 +148,9 @@ async function hasRubberband(): Promise<boolean> {
 // ---------- voix « grand-père » ----------
 /** Chaîne de traitement : plus grave sans voix de dessin animé, plus chaude, un léger écho de pièce. */
 async function grandpaFilter(pitch: number): Promise<string> {
+  // Voix naturelle (demande de Fabrice, 14/12/2026 : « trop robotique et trop lente ») : pas de transposition ni d'écho,
+  // seulement un peu de chaleur dans les graves et une légère douceur dans les aigus.
+  if (pitch >= 0.999) return "equalizer=f=130:t=q:w=1:g=2.5,equalizer=f=4000:t=q:w=1.5:g=-1.5,loudnorm=I=-16:TP=-1.5";
   const shift = (await hasRubberband())
     ? `rubberband=pitch=${pitch}:formant=preserved`
     : `aresample=44100,asetrate=${Math.round(44100 * pitch)},aresample=44100,atempo=${(1 / pitch).toFixed(4)}`;
@@ -195,7 +198,7 @@ export async function speak(text: string, voice: MiftahVoice, dir: string, name:
     fs.mkdirSync(tmp, { recursive: true });
     const safe = spoken(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const doux = voice === "grand-pere-doux";
-    const r = await tts.toFile(tmp, safe, { rate: doux ? "-15%" : "-20%", pitch: doux ? "-5Hz" : "-10Hz" });
+    const r = await tts.toFile(tmp, safe, { rate: doux ? "-4%" : "-7%", pitch: doux ? "-3Hz" : "-6Hz" });
     tts.close();
     try {
       const meta = JSON.parse(fs.readFileSync(r.metadataFilePath!, "utf8")) as unknown;
@@ -213,7 +216,7 @@ export async function speak(text: string, voice: MiftahVoice, dir: string, name:
     } catch {
       words = [];
     }
-    await ffmpeg(["-i", r.audioFilePath, "-af", await grandpaFilter(doux ? 0.95 : 0.9), "-ar", "44100", "-b:a", "160k", out]);
+    await ffmpeg(["-i", r.audioFilePath, "-af", await grandpaFilter(1), "-ar", "44100", "-b:a", "160k", out]);
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   const d = (await mediaDuration(out)) ?? 3;
@@ -387,9 +390,11 @@ async function buildVerse(req: MiftahReq, dir: string, rel: string, log: (l: str
 function userSound(kind: "boum" | "nappe"): string | null {
   const dirs = [path.join(PUBLIC_DIR, "miftah-sons"), MIFTAH_DIR ? path.join(MIFTAH_DIR, "son") : ""].filter(Boolean);
   const re = kind === "boum" ? /(boum|nova|impact|explosion)/i : /(nappe|hum|voix|drone)/i;
+  const pref = kind === "nappe" ? /fond-sans-musique/i : /grondement|boum/i;
   for (const d of dirs) {
     try {
-      const f = fs.readdirSync(d).find((x) => re.test(x) && /\.(wav|mp3|m4a|ogg)$/i.test(x));
+      const L = fs.readdirSync(d).filter((x) => /\.(wav|mp3|m4a|ogg)$/i.test(x));
+      const f = L.find((x) => pref.test(x)) ?? L.find((x) => re.test(x));
       if (f) return path.join(d, f);
     } catch {
       // dossier absent
@@ -528,8 +533,8 @@ async function run(job: MiftahJob) {
   const snd = await makeSounds(dir, rel, t);
   const sounds: MiftahSound[] = [
     { file: snd.boom, startS: 0, durationS: 6, volume: 0.9, fadeS: 0.05 },
-    { file: snd.nappe, startS: starts[1], durationS: Math.max(1, starts[vi] - starts[1] - 0.2), volume: 0.35, fadeS: 1.2 },
-    { file: snd.nappe, startS: starts[vi + 1], durationS: Math.max(1, t - starts[vi + 1]), volume: 0.3, fadeS: 1.2 },
+    { file: snd.nappe, startS: starts[1], durationS: Math.max(1, starts[vi] - starts[1] - 0.2), volume: 0.22, fadeS: 1.2 },
+    { file: snd.nappe, startS: starts[vi + 1], durationS: Math.max(1, t - starts[vi + 1]), volume: 0.2, fadeS: 1.2 },
     { file: snd.boom, startS: starts[segs.length - 1], durationS: 5, volume: 0.8, fadeS: 0.05 },
   ];
 
