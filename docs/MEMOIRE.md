@@ -151,3 +151,10 @@ Côté code :
 - Fabrice ne veut plus « mon enfant » en début de narration.
 - Onglet Miftâh : bouton « Mes vidéos » par scène (clips de data/public/miftah-clips, import de ses propres vidéos avec leur source).
 - Source vérifiée de vidéos libres : https://eol.jsc.nasa.gov/BeyondThePhotography/CrewEarthObservationsVideos/ (time-lapses ISS, avec carton de titre au début et logo NASA à la fin à couper).
+
+## Équipe Miftâh (14/12/2026)
+- Décision de Fabrice : pas de Postiz. Publication par le navigateur de Rehook (profil `data/navigateur-publication`, connexion manuelle une fois). L'extension Claude dans Chrome ne peut pas envoyer plus de 3,8 Mo par fichier : pas utilisable pour les vidéos.
+- Décision de Fabrice : toujours sa validation avant chaque publication (bouton « Valider »).
+- Onglet 🤝 Équipe (`src/server/miftah/equipe.ts`, `publier.ts`, `src/web/components/EquipePanel.tsx`) : file de publication, relecteur (règles en dur + relecture Claude), planificateur (créneaux heure de Paris, écart minimum), veilleur (hashtags #coran #quran #apprendrelarabe #islam #recitation #rappelislam), analyste (vidéos de @miftahcoran toutes les 6 h, meilleures heures dès 8 vidéos), stratège (3 idées le lundi). Données : `data/miftah/equipe/equipe.json`.
+- Créneau 19:00 = point de départ non prouvé ; à remplacer par les heures de l'analyste.
+- Non testé sur les vrais sites (pas de compte dans l'environnement de test) : les étapes de TikTok Studio, Instagram et YouTube Studio sont à vérifier au premier envoi ; une capture d'écran est gardée en cas d'échec.

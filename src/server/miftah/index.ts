@@ -10,6 +10,7 @@ import express, { type Express } from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
+import { EventEmitter } from "node:events";
 import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 import { DATA_DIR, PUBLIC_DIR, RENDERS_DIR } from "../paths.js";
 import { FFMPEG, ffmpeg, mediaDuration } from "../media.js";
@@ -112,6 +113,9 @@ export type MiftahJob = {
 };
 
 let jobs: MiftahJob[] = [];
+/** « done » est émis à la fin d'un rendu réussi (l'équipe le met dans la file de publication). */
+export const miftahEvents = new EventEmitter();
+export const miftahJobs = () => jobs;
 try {
   jobs = JSON.parse(fs.readFileSync(JOBS_FILE, "utf8")) as MiftahJob[];
   for (const j of jobs) if (j.status === "en cours" || j.status === "attente") Object.assign(j, { status: "erreur", error: "Rehook a été arrêté pendant le rendu" });
@@ -346,6 +350,16 @@ async function nasaAsset(collectionUrl: string, kind: "video" | "image"): Promis
 async function visualFor(dir: string, rel: string, name: string, clip: { url: string; kind: "video" | "image" } | null | undefined, query: string, log: (l: string) => void, credits: string[]): Promise<MiftahVisual> {
   const empty: MiftahVisual = { video: null, videoDurationS: null, image: null };
   const tryOne = async (c: { url: string; kind: "video" | "image"; title?: string }, auto = false): Promise<MiftahVisual> => {
+    // Clip de « Mes vidéos » : la source d'origine est dans le fichier .json à côté.
+    const loc = c.url.match(/\/public\/miftah-clips\/([^/?#]+)$/);
+    if (loc && !c.title) {
+      try {
+        const m = JSON.parse(fs.readFileSync(path.join(CLIPS_DIR, decodeURIComponent(loc[1]) + ".json"), "utf8")) as { title?: string; source?: string };
+        c = { ...c, title: m.source ? `${m.title ?? loc[1]} : ${m.source}` : m.title };
+      } catch {
+        /* pas de fiche */
+      }
+    }
     const isCollection = /collection\.json$/i.test(c.url);
     const src = isCollection ? await nasaAsset(c.url, c.kind) : c.url;
     const ext = c.kind === "video" ? ".mp4" : path.extname(new URL(src).pathname) || ".jpg";
@@ -673,6 +687,7 @@ async function run(job: MiftahJob) {
   step("Terminé", 1);
   job.status = "terminé";
   saveJobs();
+  miftahEvents.emit("done", job);
 }
 
 let running = false;

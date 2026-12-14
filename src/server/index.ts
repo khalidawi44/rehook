@@ -52,6 +52,7 @@ import { voiceProvider } from "./recreate/voice.js";
 import { COVERS_DIR, PUBLIC_DIR, RENDERS_DIR, ROOT } from "./paths.js";
 import { authEnabled, installAuth } from "./auth.js";
 import { registerMiftah } from "./miftah/index.js";
+import { registerEquipe } from "./miftah/equipe.js";
 import { autoExitEnabled, busy, installLifecycle } from "./lifecycle.js";
 import { applyUpdate, checkUpdate, scheduleUpdateChecks, updatable, updateState } from "./update.js";
 import { generateTexts, getPublication, listPublications, postizChannels, postizEnabled, postizPublish, resolvePublishSource, savePublication, TextsSchema, type Publication, type PublishSource } from "./publish.js";
@@ -392,6 +393,7 @@ const JobOptionsSchema = z.object({
 });
 
 registerMiftah(app);
+registerEquipe(app);
 
 app.post("/api/recreate", (req, res) => {
   const videoId = Number(req.body?.videoId);

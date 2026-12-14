@@ -545,6 +545,9 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
               </b>
               <span className={`rounded-full px-2 text-xs ${j.status === "terminé" ? "bg-green-600" : j.status === "erreur" ? "bg-red-600" : "bg-amber-600"}`}>{j.status}</span>
               <span className="flex-1" />
+              {j.status === "terminé" ? (
+                <Btn onClick={() => call(`/api/equipe/queue/${j.id}`, { method: "POST" }).then(() => notify("Envoyée à l'équipe : onglet 🤝 Équipe, à valider.")).catch((e) => notify(e.message))}>Envoyer à l'équipe</Btn>
+              ) : null}
               <Btn onClick={() => { setF({ ...START, ...j.request, voice: j.request.voice === "grand-pere" || j.request.voice === "grand-pere-doux" ? "naturelle" : j.request.voice, imports: j.request.imports ?? {}, subject: f.subject }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Reprendre ce texte</Btn>
               <Btn tone="stop" disabled={j.status === "en cours"} onClick={() => confirm("Supprimer cette vidéo de la liste ?") && call(`/api/miftah/jobs/${j.id}`, { method: "DELETE" }).then(() => setJobs((x) => x.filter((y) => y.id !== j.id))).catch((e) => notify(e.message))}>
                 Supprimer
