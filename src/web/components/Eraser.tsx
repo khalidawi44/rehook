@@ -142,3 +142,142 @@ export function grabFrame(video: HTMLVideoElement, W: number, H: number, fit: "c
     c.toBlob((b) => (b ? resolve(b) : reject(new Error("Image impossible à lire"))), "image/jpeg", 0.92);
   });
 }
+
+// ---- Effacement visible pendant la lecture ----
+// Même principe qu'à l'export, recalculé à chaque image dans le navigateur : chaque zone peinte est remplie à
+// partir des pixels qui bordent son rectangle, et le remplissage n'est affiché que sous le coup de brosse.
+
+type LiveMask = { alpha: Uint8ClampedArray; boxes: { x0: number; y0: number; x1: number; y1: number }[] };
+const liveCache = new Map<string, Promise<LiveMask>>();
+
+function loadLiveMask(url: string, w: number, h: number): Promise<LiveMask> {
+  const key = `${url}|${w}x${h}`;
+  if (!liveCache.has(key)) {
+    liveCache.set(
+      key,
+      new Promise<LiveMask>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const c = document.createElement("canvas");
+          c.width = w;
+          c.height = h;
+          const ctx = c.getContext("2d", { willReadFrequently: true })!;
+          ctx.filter = "blur(1px)";
+          ctx.drawImage(img, 0, 0, w, h);
+          const d = ctx.getImageData(0, 0, w, h).data;
+          const alpha = new Uint8ClampedArray(w * h);
+          for (let i = 0; i < w * h; i++) alpha[i] = d[i * 4];
+          const seen = new Uint8Array(w * h);
+          const boxes: LiveMask["boxes"] = [];
+          for (let s = 0; s < w * h; s++) {
+            if (seen[s] || alpha[s] < 8) continue;
+            const b = { x0: w, y0: h, x1: 0, y1: 0 };
+            const stack = [s];
+            seen[s] = 1;
+            while (stack.length) {
+              const p = stack.pop()!;
+              const x = p % w;
+              const y = (p - x) / w;
+              if (x < b.x0) b.x0 = x;
+              if (x > b.x1) b.x1 = x;
+              if (y < b.y0) b.y0 = y;
+              if (y > b.y1) b.y1 = y;
+              for (const q of [p + 1, p - 1, p + w, p - w]) {
+                if (q < 0 || q >= w * h || seen[q] || alpha[q] < 8) continue;
+                if ((q === p + 1 && x === w - 1) || (q === p - 1 && x === 0)) continue;
+                seen[q] = 1;
+                stack.push(q);
+              }
+            }
+            boxes.push({ x0: Math.max(1, b.x0 - 2), y0: Math.max(1, b.y0 - 2), x1: Math.min(w - 2, b.x1 + 2), y1: Math.min(h - 2, b.y1 + 2) });
+          }
+          resolve({ alpha, boxes });
+        };
+        img.onerror = () => reject(new Error("masque illisible"));
+        img.src = url;
+      }),
+    );
+  }
+  return liveCache.get(key)!;
+}
+
+export type LiveZone = { mask: string; start: number; end: number };
+
+/** Calque posé sur l'aperçu : montre l'effacement en direct, en lecture comme à l'arrêt. `zones()` rend les zones du clip affiché. */
+export const EraseLive: React.FC<{ video: React.RefObject<HTMLVideoElement | null>; zones: () => LiveZone[]; W: number; H: number; fit: "cover" | "contain" }> = ({ video, zones, W, H, fit }) => {
+  const cv = useRef<HTMLCanvasElement>(null);
+  const w = 360;
+  const h = Math.max(2, Math.round((w * H) / W));
+  useEffect(() => {
+    const work = document.createElement("canvas");
+    work.width = w;
+    work.height = h;
+    const wctx = work.getContext("2d", { willReadFrequently: true })!;
+    let raf = 0;
+    let alive = true;
+    const ready = new Map<string, LiveMask>();
+    const tick = () => {
+      if (!alive) return;
+      raf = requestAnimationFrame(tick);
+      const out = cv.current;
+      const v = video.current;
+      if (!out || !v) return;
+      const ctx = out.getContext("2d")!;
+      const t = v.currentTime;
+      const active = zones().filter((z) => t >= z.start - 0.001 && t <= z.end + 0.001);
+      ctx.clearRect(0, 0, w, h);
+      if (!active.length || !v.videoWidth) return;
+      const s = fit === "cover" ? Math.max(w / v.videoWidth, h / v.videoHeight) : Math.min(w / v.videoWidth, h / v.videoHeight);
+      wctx.fillStyle = "#000";
+      wctx.fillRect(0, 0, w, h);
+      wctx.drawImage(v, (w - v.videoWidth * s) / 2, (h - v.videoHeight * s) / 2, v.videoWidth * s, v.videoHeight * s);
+      for (const z of active) {
+        const m = ready.get(z.mask);
+        if (!m) {
+          loadLiveMask(`/public/masks/${z.mask}`, w, h).then((r) => ready.set(z.mask, r)).catch(() => {});
+          continue;
+        }
+        for (const b of m.boxes) {
+          const bw = b.x1 - b.x0 + 3;
+          const bh = b.y1 - b.y0 + 3;
+          const src = wctx.getImageData(b.x0 - 1, b.y0 - 1, bw, bh);
+          const d = src.data;
+          const o = ctx.createImageData(bw, bh);
+          const at = (x: number, y: number) => (y * bw + x) * 4;
+          for (let y = 1; y < bh - 1; y++) {
+            const l = at(0, y);
+            const r = at(bw - 1, y);
+            const wl0 = 1 / y; // poids du bord haut et du bord bas, fixes sur la ligne
+            const wb0 = 1 / (bh - 1 - y);
+            for (let x = 1; x < bw - 1; x++) {
+              const a = m.alpha[(b.y0 - 1 + y) * w + (b.x0 - 1 + x)];
+              if (!a) continue;
+              const tp = at(x, 0);
+              const bt = at(x, bh - 1);
+              const wl = 1 / x;
+              const wr = 1 / (bw - 1 - x);
+              const sum = wl + wr + wl0 + wb0;
+              const i = at(x, y);
+              o.data[i] = (d[l] * wl + d[r] * wr + d[tp] * wl0 + d[bt] * wb0) / sum;
+              o.data[i + 1] = (d[l + 1] * wl + d[r + 1] * wr + d[tp + 1] * wl0 + d[bt + 1] * wb0) / sum;
+              o.data[i + 2] = (d[l + 2] * wl + d[r + 2] * wr + d[tp + 2] * wl0 + d[bt + 2] * wb0) / sum;
+              o.data[i + 3] = a;
+            }
+          }
+          // putImageData ignore la transparence : on passe par un petit canevas pour superposer proprement.
+          const tmp = document.createElement("canvas");
+          tmp.width = bw;
+          tmp.height = bh;
+          tmp.getContext("2d")!.putImageData(o, 0, 0);
+          ctx.drawImage(tmp, b.x0 - 1, b.y0 - 1);
+        }
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+    };
+  }, [video, zones, W, H, fit, h]);
+  return <canvas ref={cv} width={w} height={h} className="pointer-events-none absolute inset-0 z-10 h-full w-full rounded-xl" />;
+};

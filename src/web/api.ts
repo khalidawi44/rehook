@@ -113,8 +113,10 @@ export type Clip = {
   chroma?: ClipChroma | null;
   mask?: ClipMask;
   erase?: string | null;
+  erases?: EraseZone[];
 };
 export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded"; /** Présent du début à la fin du montage (un logo, une marque). */ full?: boolean; /** Hauteur libre (fraction de la hauteur de l'image) : sans elle, les proportions d'origine sont gardées. */ h?: number; flipH?: boolean; flipV?: boolean; /** Fond de couleur derrière l'élément, avec une marge (fraction de sa largeur). */ bg?: { color: string; pad: number } | null; /** Contour de couleur (épaisseur en fraction de la largeur). */ border?: { color: string; size: number } | null; /** Rend transparente une couleur de l'image (fond uni). */ removeBg?: { color: string; tol: number } | null; };
+export type EraseZone = { mask: string; start: number; end: number };
 export type Sticker = { file: string; url: string };
 export type Word = { text: string; start: number; end: number };
 export type Cue = { id: string; start: number; end: number; text: string; words: Word[] };

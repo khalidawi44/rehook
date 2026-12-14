@@ -6,6 +6,8 @@ import { Field, inputCls } from "./Modal";
 export type ClipToolsValue = {
   /** Gomme : masque des zones à effacer. */
   erase?: string | null;
+  /** Zones de gomme, chacune avec son masque et sa période (secondes dans la vidéo source). */
+  erases?: { mask: string; start: number; end: number }[];
   speed: number;
   reverse?: boolean;
   rotate?: 0 | 90 | 180 | 270;

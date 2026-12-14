@@ -81,14 +81,32 @@ async function maskBoxes(scaledName: string, W: number, H: number): Promise<{ x:
  * pourtour (delogo, rapide, recalculé à chaque image), avec un léger grain pour ne pas paraître lisse, puis on ne
  * garde ce remplissage que sous le coup de brosse, bords adoucis.
  */
-async function eraseGraph(maskFile: string, W: number, H: number, tag: string): Promise<string> {
+async function eraseGraph(maskFile: string, W: number, H: number, tag: string, range?: { a: number; b: number }): Promise<string> {
   const scaled = await scaledMask(maskFile, W, H);
   if (!scaled) return "";
   const boxes = await maskBoxes(scaled, W, H);
   if (!boxes.length) return "";
-  const fill = boxes.map((b) => `delogo=x=${b.x}:y=${b.y}:w=${b.w}:h=${b.h}`).join(",");
+  // Hors de sa période, la zone ne fait rien : le remplissage est coupé, donc la fusion rend l'image telle quelle.
+  const en = range ? `:enable='between(t,${range.a.toFixed(3)},${range.b.toFixed(3)})'` : "";
+  const fill = boxes.map((b) => `delogo=x=${b.x}:y=${b.y}:w=${b.w}:h=${b.h}${en}`).join(",");
   const soft = Math.max(1, Math.round(W / 270));
-  return `format=gbrp,split[eo${tag}][et${tag}];[et${tag}]${fill},noise=alls=5:allf=t[ed${tag}];movie=${scaled},format=gray,gblur=sigma=${soft},format=gbrp[em${tag}];[eo${tag}][ed${tag}][em${tag}]maskedmerge,format=yuv420p`;
+  return `split[eo${tag}][et${tag}];[et${tag}]${fill},noise=alls=5:allf=t${en}[ed${tag}];movie=${scaled},format=gray,gblur=sigma=${soft},format=gbrp[em${tag}];[eo${tag}][ed${tag}][em${tag}]maskedmerge`;
+}
+
+/** Toutes les zones de gomme d'un clip, enchaînées. Les périodes sont ramenées au temps du clip (après coupe et vitesse). */
+async function clipEraseGraph(c: Clip, W: number, H: number, tag: string): Promise<string> {
+  const speed = Math.max(0.25, Math.min(4, c.speed ?? 1));
+  const zones = [...(c.erase ? [{ mask: c.erase, start: c.inS, end: c.outS }] : []), ...(c.erases ?? [])].slice(0, 200);
+  const parts: string[] = [];
+  for (let k = 0; k < zones.length; k++) {
+    const z = zones[k];
+    const a = (Math.max(z.start, c.inS) - c.inS) / speed;
+    const b = (Math.min(z.end, c.outS) - c.inS) / speed;
+    if (b <= a) continue;
+    const g = await eraseGraph(z.mask, W, H, `${tag}_${k}`, { a, b });
+    if (g) parts.push(g);
+  }
+  return parts.length ? `format=gbrp,${parts.join(",")},format=yuv420p` : "";
 }
 
 /** Aperçu de la gomme sur une image fixe : même filtre qu'à l'export. */
@@ -104,8 +122,9 @@ export async function erasePreview(frame: Buffer, mask: string): Promise<Buffer 
     const W = Math.floor(w / 2) * 2;
     const H = Math.floor(h / 2) * 2;
     if (!W || !H) return null;
-    const graph = await eraseGraph(mask, W, H, "p");
-    if (!graph) return null;
+    const g = await eraseGraph(mask, W, H, "p");
+    if (!g) return null;
+    const graph = `format=gbrp,${g},format=yuv420p`;
     await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", path.basename(input), "-filter_complex", `[0:v]scale=${W}:${H},${graph}[o]`, "-map", "[o]", "-frames:v", "1", "-q:v", "3", path.basename(output)], { cwd: RENDERS_DIR });
     return fs.readFileSync(output);
   } finally {
@@ -149,6 +168,8 @@ export type Clip = {
   mask?: ClipMask;
   /** Gomme : nom du masque peint (zones à effacer, reconstruites à partir des pixels voisins). */
   erase?: string | null;
+  /** Gomme par zones : chaque zone a son masque et sa période (secondes dans la vidéo source). */
+  erases?: { mask: string; start: number; end: number }[];
 };
 /** Calque posé sur toute la vidéo : image (sticker, logo) ou vidéo incrustée (PiP). Positions et taille en fraction de l'image. */
 export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded"; /** Hauteur libre (fraction de la hauteur de l'image) : sans elle, les proportions d'origine sont gardées. */ h?: number; flipH?: boolean; flipV?: boolean; /** Fond de couleur derrière l'élément, avec une marge (fraction de sa largeur). */ bg?: { color: string; pad: number } | null; /** Contour de couleur (épaisseur en fraction de la largeur). */ border?: { color: string; size: number } | null; /** Rend transparente une couleur de l'image (fond uni). */ removeBg?: { color: string; tol: number } | null; };
@@ -468,7 +489,7 @@ async function buildGraph(req: MontageRequest, files: string[], audios: boolean[
 
   const filters: string[] = [];
   const lens = req.clips.map(clipLen);
-  const eraseMasks = withVideo ? await Promise.all(req.clips.map((c, i) => (c.erase ? eraseGraph(c.erase, W, H, String(i)) : null))) : [];
+  const eraseMasks = withVideo ? await Promise.all(req.clips.map((c, i) => (c.erase || c.erases?.length ? clipEraseGraph(c, W, H, String(i)) : null))) : [];
   req.clips.forEach((c, i) => {
     const speed = clipSpeed(c);
     const len = lens[i];
@@ -495,7 +516,7 @@ async function buildGraph(req: MontageRequest, files: string[], audios: boolean[
       }
       // Gomme : les zones peintes sont reconstruites à partir des couleurs autour, avant tout le reste.
       let erase = "";
-      if (c.erase) {
+      if (c.erase || c.erases?.length) {
         erase = eraseMasks[i] ?? "";
       }
       const post: string[] = [];

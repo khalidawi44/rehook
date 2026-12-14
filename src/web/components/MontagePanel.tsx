@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { EraserCanvas, grabFrame, type EraserHandle } from "./Eraser";
+import { EraseLive, EraserCanvas, grabFrame, type EraserHandle, type LiveZone } from "./Eraser";
 import {
   api,
   fmtDuration,
@@ -768,6 +768,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       chroma: c.chroma ?? null,
       mask: c.mask ?? "none",
       erase: c.erase ?? null,
+      erases: c.erases ?? [],
     })),
     width: out.w,
     height: out.h,
@@ -879,12 +880,28 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     setSelText(id);
   };
   const [selText, setSelText] = useState("");
-  // Gomme : peindre sur l'aperçu les zones à effacer du clip sélectionné.
-  const [erasing, setErasing] = useState(false);
+  // Gomme : zones peintes sur l'aperçu, chacune avec son début et sa fin dans le clip.
+  const [erasing, setErasing] = useState<{ index: number | null; base: string | null } | null>(null);
   const [brush, setBrush] = useState(8);
   const [eraseBusy, setEraseBusy] = useState(false);
   const [eraseShot, setEraseShot] = useState<string | null>(null);
+  const [eraseStep, setEraseStep] = useState(0.5);
   const eraserRef = useRef<EraserHandle>(null);
+  const FRAME = 1 / 30;
+  // L'image fixe « exacte de l'export » ne doit pas masquer la lecture.
+  useEffect(() => {
+    if (playing) setEraseShot(null);
+  }, [playing]);
+  /** Zones du clip (l'ancienne gomme « tout le clip » compte comme une zone). */
+  const zonesOf = (c: TClip): LiveZone[] => [...(c.erase ? [{ mask: c.erase, start: c.inS, end: c.outS }] : []), ...(c.erases ?? [])];
+  const setZones = (c: TClip, z: LiveZone[]) => update(c.uid, { erase: null, erases: z.map((x) => ({ ...x, start: Math.round(x.start * 1000) / 1000, end: Math.round(x.end * 1000) / 1000 })) });
+  /** Instant affiché, en secondes de la vidéo source du clip. */
+  const srcTime = (c: TClip) => Math.max(c.inS, Math.min(c.outS, videoRef.current?.currentTime ?? c.inS));
+  const liveZones = useCallback((): LiveZone[] => {
+    const loc = locate(headRef.current);
+    const c = loc ? clipsRef.current[loc.index] : null;
+    return c && !erasing ? zonesOf(c) : [];
+  }, [erasing]);
   const showErase = async (mask: string) => {
     const v = videoRef.current;
     if (!v) return;
@@ -895,23 +912,39 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       return URL.createObjectURL(img);
     });
   };
-  const applyErase = async (uidClip: string) => {
+  /** Enregistre la peinture. `next` : la zone s'arrête un pas plus loin, le curseur avance et on repeint la suite. */
+  const applyErase = async (c: TClip, next: boolean) => {
     const h = eraserRef.current;
-    if (!h) return;
+    if (!h || !erasing) return;
     setEraseBusy(true);
     try {
+      const zones = zonesOf(c);
+      const t = srcTime(c);
       if (h.isEmpty()) {
-        update(uidClip, { erase: null });
-        notify("Gomme retirée de ce clip.");
-      } else {
-        const { file } = await api.saveEraseMask(await h.toMask());
-        update(uidClip, { erase: file });
-        setErasing(false);
-        await showErase(file);
-        notify("Gomme appliquée à ce clip. Voici le résultat sur cette image.");
+        if (erasing.index !== null) setZones(c, zones.filter((_, n) => n !== erasing.index));
+        setErasing(null);
         return;
       }
-      setErasing(false);
+      const { file } = await api.saveEraseMask(await h.toMask());
+      if (erasing.index !== null && !next) {
+        setZones(c, zones.map((z, n) => (n === erasing.index ? { ...z, mask: file } : z)));
+        setErasing(null);
+        notify("Zone retouchée.");
+        return;
+      }
+      const end = next ? Math.min(c.outS, t + eraseStep) : c.outS;
+      const added = { mask: file, start: t, end };
+      const list = erasing.index !== null ? zones.map((z, n) => (n === erasing.index ? { ...added, start: z.start } : z)) : [...zones, added];
+      setZones(c, list);
+      if (next && end < c.outS - 0.01) {
+        // On avance d'un pas et on repart de la même peinture, à corriger si l'élément a bougé.
+        goTo(selStart + (end - c.inS) / c.speed);
+        setErasing({ index: null, base: file });
+        notify("Zone enregistrée. Ajuste la peinture pour la suite, puis continue.");
+      } else {
+        setErasing(null);
+        notify(next ? "Fin du clip atteinte." : "Zone enregistrée jusqu'à la fin du clip. Règle sa fin avec « Finit ici » si besoin.");
+      }
     } catch (e) {
       notify((e as Error).message);
     } finally {
@@ -1278,7 +1311,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                 </div>
               ),
             )}
-            {erasing && selected ? <EraserCanvas ref={eraserRef} w={Math.round(out.w / 2)} h={Math.round(out.h / 2)} brush={brush} baseUrl={selected.erase ? `/public/masks/${selected.erase}` : null} /> : null}
+            <EraseLive video={videoRef} zones={liveZones} W={out.w} H={out.h} fit={fit} />
+            {erasing && selected ? <EraserCanvas ref={eraserRef} w={Math.round(out.w / 2)} h={Math.round(out.h / 2)} brush={brush} baseUrl={erasing.base ? `/public/masks/${erasing.base}` : null} /> : null}
             {eraseShot && !erasing ? (
               <div className="absolute inset-0 z-20" onDoubleClick={(e) => e.stopPropagation()}>
                 <img src={eraseShot} alt="" className="h-full w-full rounded-xl object-fill" />
@@ -1441,30 +1475,65 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                         <span className="text-sm font-medium">🧽 Gomme</span>
                         <span className="text-xs text-zinc-400">efface un emoji, un logo ou un texte incrusté et refait le fond avec les couleurs d'à côté</span>
                       </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1 text-xs">
+                        <span className="text-zinc-400">Se placer :</span>
+                        <button onClick={() => goTo(head - FRAME / selected.speed)} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800" title="Reculer d'une image">◀ image</button>
+                        <button onClick={() => goTo(head + FRAME / selected.speed)} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800" title="Avancer d'une image">image ▶</button>
+                        <span className="ml-1 font-mono text-zinc-300">{fmtS(Math.max(0, head - selStart))} dans le clip</span>
+                      </div>
                       {erasing ? (
                         <div className="mt-2 space-y-2">
-                          <p className="text-xs text-green-300">Peins en rouge, sur l'aperçu, ce qui doit disparaître. Déborde un peu autour.</p>
+                          <p className="text-xs text-green-300">Peins en rouge, sur l'aperçu, ce qui doit disparaître à partir de cette image. Déborde un peu autour.</p>
                           <div className="flex flex-wrap items-center gap-2 text-xs">
                             <label className="flex items-center gap-1">Taille de la brosse<input type="range" min={2} max={30} value={brush} onChange={(e) => setBrush(Number(e.target.value))} className="w-28 accent-green-500" /></label>
                             <button onClick={() => eraserRef.current?.undo()} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">↶ Annuler le trait</button>
                             <button onClick={() => eraserRef.current?.clear()} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Tout enlever</button>
-                            <button onClick={() => applyErase(selected.uid)} disabled={eraseBusy} className="rounded-lg bg-green-500 px-3 py-1.5 font-semibold text-black disabled:opacity-50">{eraseBusy ? "Calcul…" : "✅ Appliquer"}</button>
-                            <button onClick={() => setErasing(false)} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Abandonner</button>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <button onClick={() => applyErase(selected, false)} disabled={eraseBusy} className="rounded-lg bg-green-500 px-3 py-1.5 font-semibold text-black disabled:opacity-50">{eraseBusy ? "Enregistrement…" : erasing.index !== null ? "✅ Enregistrer la retouche" : "✅ Appliquer jusqu'à la fin du clip"}</button>
+                            <button onClick={() => applyErase(selected, true)} disabled={eraseBusy} className="rounded-lg border border-green-600 px-3 py-1.5 font-semibold text-green-300 disabled:opacity-50" title="L'élément bouge : cette peinture ne vaut que pour la durée choisie, puis tu ajustes pour la suite">✅ Appliquer pour</button>
+                            <select value={eraseStep} onChange={(e) => setEraseStep(Number(e.target.value))} className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5">
+                              <option value={FRAME}>1 image</option>
+                              <option value={0.1}>0,1 s</option>
+                              <option value={0.2}>0,2 s</option>
+                              <option value={0.5}>0,5 s</option>
+                              <option value={1}>1 s</option>
+                              <option value={2}>2 s</option>
+                            </select>
+                            <span className="text-zinc-400">puis continuer</span>
+                            <button onClick={() => setErasing(null)} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Arrêter</button>
                           </div>
                         </div>
                       ) : (
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                          <button onClick={() => { videoRef.current?.pause(); setEraseShot(null); setErasing(true); }} className="rounded-lg bg-green-500 px-3 py-1.5 font-semibold text-black">{selected.erase ? "Retoucher la zone" : "Peindre la zone à effacer"}</button>
-                          {selected.erase ? (
-                            <>
-                              <span className="text-green-300">Gomme active sur ce clip</span>
-                              <button onClick={() => showErase(selected.erase!).catch((e: Error) => notify(e.message))} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Voir le résultat ici</button>
-                              <button onClick={() => { update(selected.uid, { erase: null }); setEraseShot(null); }} className="rounded-lg border border-red-900 px-2 py-1 text-red-300">Retirer la gomme</button>
-                            </>
+                        <div className="mt-2 space-y-2 text-xs">
+                          <button onClick={() => { videoRef.current?.pause(); setPlaying(false); setEraseShot(null); setErasing({ index: null, base: null }); }} className="rounded-lg bg-green-500 px-3 py-1.5 font-semibold text-black">＋ Peindre une zone à effacer à partir d'ici</button>
+                          {zonesOf(selected).map((z, n) => {
+                            const zones = zonesOf(selected);
+                            const t = srcTime(selected);
+                            const on = t >= z.start && t <= z.end;
+                            const local = (x: number) => fmtS(Math.max(0, (x - selected.inS) / selected.speed));
+                            return (
+                              <div key={n} className={`flex flex-wrap items-center gap-1 rounded-lg border px-2 py-1 ${on ? "border-green-500" : "border-zinc-800"}`}>
+                                <span className="font-medium">Zone {n + 1}</span>
+                                <span className="font-mono text-zinc-300">de {local(z.start)} à {local(z.end)}</span>
+                                <button onClick={() => goTo(selStart + (z.start - selected.inS) / selected.speed)} className="rounded-lg border border-zinc-700 px-1.5 py-0.5 hover:bg-zinc-800">Y aller</button>
+                                <button onClick={() => setZones(selected, zones.map((x, m) => (m === n ? { ...x, start: Math.min(t, x.end - FRAME) } : x)))} className="rounded-lg border border-zinc-700 px-1.5 py-0.5 hover:bg-zinc-800" title="La zone commence à l'image affichée">⇤ Commence ici</button>
+                                <button onClick={() => setZones(selected, zones.map((x, m) => (m === n ? { ...x, end: Math.max(t, x.start + FRAME) } : x)))} className="rounded-lg border border-zinc-700 px-1.5 py-0.5 hover:bg-zinc-800" title="La zone s'arrête à l'image affichée">Finit ici ⇥</button>
+                                <button onClick={() => { videoRef.current?.pause(); setPlaying(false); setErasing({ index: n, base: z.mask }); }} className="rounded-lg border border-zinc-700 px-1.5 py-0.5 hover:bg-zinc-800">Retoucher</button>
+                                <button onClick={() => setZones(selected, zones.filter((_, m) => m !== n))} className="rounded-lg border border-red-900 px-1.5 py-0.5 text-red-300">Supprimer</button>
+                              </div>
+                            );
+                          })}
+                          {zonesOf(selected).length ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-green-300">L'effacement se voit pendant la lecture : appuie sur « Lire ».</span>
+                              <button onClick={() => { const z = zonesOf(selected).find((x) => srcTime(selected) >= x.start && srcTime(selected) <= x.end); if (z) showErase(z.mask).catch((e: Error) => notify(e.message)); else notify("Aucune zone active sur cette image."); }} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Image exacte de l'export</button>
+                              <button onClick={() => setZones(selected, [])} className="rounded-lg border border-red-900 px-2 py-1 text-red-300">Tout retirer</button>
+                            </div>
                           ) : null}
                         </div>
                       )}
-                      <p className="mt-1 text-[11px] text-zinc-500">La gomme agit sur tout le clip, et le fond est recalculé à chaque image : si le plan change, le remplissage suit le nouveau plan. Elle efface ce qui reste au même endroit de l'écran (emoji, logo, texte incrusté). Déplace le curseur de la timeline et clique « Voir le résultat ici » pour vérifier à plusieurs moments. Si l'emoji n'apparaît qu'un moment, coupe le clip avant et après et gomme seulement ce morceau.</p>
+                      <p className="mt-1 text-[11px] text-zinc-500">Élément fixe : une seule zone suffit, règle son début et sa fin. Élément qui bouge : peins-le, « Appliquer pour » une courte durée (jusqu'à 1 image), ajuste la peinture, et ainsi de suite. Le fond est recalculé à chaque image.</p>
                     </div>
                     <ClipTools clip={selected} update={(patch) => update(selected.uid, patch)} sources={pipSources.map((p) => ({ label: p.label, source: p.source }))} />
                     <div className="text-xs text-zinc-500">Dans le montage : de {fmtS(selStart)} à {fmtS(selStart + clipLen(selected))}.</div>

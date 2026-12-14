@@ -532,6 +532,7 @@ const ClipSchema = z.object({
   chroma: z.object({ color: z.string().max(9), similarity: z.number().min(0.01).max(1), blend: z.number().min(0).max(1), bgColor: z.string().max(9).optional(), background: ClipSourceSchema.nullable().optional() }).nullable().optional(),
   mask: z.enum(["none", "circle", "rounded", "heart", "star", "diamond"]).optional(),
   erase: z.string().regex(/^m-[a-z0-9]{6,24}\.png$/).nullable().optional(),
+  erases: z.array(z.object({ mask: z.string().regex(/^m-[a-z0-9]{6,24}\.png$/), start: z.number().min(0), end: z.number().min(0) })).max(200).optional(),
 });
 const OverlaySchema = z.object({
   id: z.string().max(40),
