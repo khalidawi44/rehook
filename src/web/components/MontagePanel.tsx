@@ -236,6 +236,44 @@ function probeDuration(url: string): Promise<number> {
   });
 }
 
+/** Image d'un élément, avec une couleur rendue transparente si « enlever le fond » est demandé (même règle qu'à l'export). */
+const keyedCache = new Map<string, string>();
+const KeyedImg: React.FC<{ src: string; removeBg: { color: string; tol: number } | null; style: React.CSSProperties }> = ({ src, removeBg, style }) => {
+  const key = removeBg ? `${src}|${removeBg.color}|${removeBg.tol.toFixed(2)}` : "";
+  const [url, setUrl] = useState(key ? (keyedCache.get(key) ?? "") : "");
+  useEffect(() => {
+    if (!removeBg) return setUrl("");
+    if (keyedCache.has(key)) return setUrl(keyedCache.get(key)!);
+    let alive = true;
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 700 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * k));
+      c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const d = ctx.getImageData(0, 0, c.width, c.height);
+      const n = parseInt(removeBg.color.replace("#", "").slice(0, 6), 16);
+      const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      const lim = removeBg.tol * removeBg.tol * 255 * 255 * 3;
+      for (let i = 0; i < d.data.length; i += 4) {
+        const dr = d.data[i] - r;
+        const dg = d.data[i + 1] - g;
+        const db = d.data[i + 2] - b;
+        if (dr * dr + dg * dg + db * db <= lim) d.data[i + 3] = 0;
+      }
+      ctx.putImageData(d, 0, 0);
+      const out = c.toDataURL("image/png");
+      keyedCache.set(key, out);
+      if (alive) setUrl(out);
+    };
+    img.src = src;
+    return () => { alive = false; };
+  }, [key]);
+  return <img src={removeBg && url ? url : src} alt="" draggable={false} className="pointer-events-none" style={style} />;
+};
+
 export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify }) => {
   const [sources, setSources] = useState<MontageSources | null>(null);
   const [libTab, setLibTab] = useState<"videos" | "captures" | "renders" | "music">("videos");
@@ -836,18 +874,31 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     if (overlays.some((o) => o.full && (o.start !== 0 || Math.abs(o.end - total) > 0.05))) setOverlays((list) => list.map((o) => (o.full ? { ...o, start: 0, end: Math.round(total * 10) / 10 } : o)));
   }, [total, overlays]);
   // Déplacer ou redimensionner un élément directement sur l'aperçu, à la souris ou au doigt.
-  const dragOverlay = (e: React.PointerEvent<HTMLElement>, o: Overlay, mode: "move" | "size") => {
+  const [selOverlay, setSelOverlay] = useState("");
+  const dragOverlay = (e: React.PointerEvent<HTMLElement>, o: Overlay, mode: "move" | "size" | "width" | "height") => {
     e.preventDefault();
     e.stopPropagation();
+    const el = e.currentTarget.closest("[data-overlay]") as HTMLElement | null;
     const box = (e.currentTarget.closest("[data-preview]") as HTMLElement | null)?.getBoundingClientRect();
-    if (!box) return;
+    if (!box || !el) return;
     const sx = e.clientX;
     const sy = e.clientY;
+    // Hauteur affichée au départ, en fraction de l'aperçu : sert quand on passe en taille libre.
+    const h0 = o.h ?? el.getBoundingClientRect().height / box.height;
     const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
     const move = (ev: PointerEvent) => {
       const dx = (ev.clientX - sx) / box.width;
       const dy = (ev.clientY - sy) / box.height;
-      setOverlays((list) => list.map((x) => (x.id !== o.id ? x : mode === "move" ? { ...x, x: clamp(o.x + dx, 0, 0.98), y: clamp(o.y + dy, 0, 0.98) } : { ...x, w: clamp(o.w + dx, 0.05, 1) })));
+      setOverlays((list) =>
+        list.map((x) => {
+          if (x.id !== o.id) return x;
+          if (mode === "move") return { ...x, x: clamp(o.x + dx, 0, 0.98), y: clamp(o.y + dy, 0, 0.98) };
+          if (mode === "width") return { ...x, w: clamp(o.w + dx, 0.05, 1), h: h0 };
+          if (mode === "height") return { ...x, h: clamp(h0 + dy, 0.03, 1) };
+          const k = clamp(o.w + dx, 0.05, 1) / o.w;
+          return { ...x, w: o.w * k, ...(o.h ? { h: clamp(o.h * k, 0.03, 1) } : {}) };
+        }),
+      );
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -855,6 +906,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    setSelOverlay(o.id);
     setTool("layers");
   };
   const stickerUrl = (file?: string) => `/public/stickers/${encodeURIComponent(file ?? "")}`;
@@ -1083,7 +1135,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
         <div className={`grid gap-3 ${bigPreview || out.w > out.h ? "" : "lg:grid-cols-[auto_1fr]"}`}>
           {/* Écran large : l'aperçu reste collé en haut quand on descend dans les réglages. */}
           <div className={`lg:sticky lg:top-0 lg:z-10 lg:bg-[#0b0b10] lg:py-1 ${out.w > out.h ? "" : "self-start"}`}>
-          <div data-preview className="relative mx-auto max-w-full rounded-xl border border-zinc-800 bg-black" style={out.w > out.h ? { width: "100%", maxWidth: `calc(${bigPreview ? 78 : 36}vh * ${out.w / out.h})`, aspectRatio: `${out.w} / ${out.h}` } : { height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "60vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
+          <div data-preview className="relative mx-auto max-w-full rounded-xl border border-zinc-800 bg-black" style={out.w > out.h ? { width: "100%", maxWidth: `calc(${bigPreview ? 78 : 34}vh * ${out.w / out.h})`, aspectRatio: `${out.w} / ${out.h}` } : { height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "52vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
             <video
               ref={videoRef}
               playsInline
@@ -1101,20 +1153,36 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
               o.kind === "image" ? (
                 <div
                   key={o.id}
+                  data-overlay
                   onPointerDown={(e) => dragOverlay(e, o, "move")}
                   onDoubleClick={(e) => e.stopPropagation()}
-                  title="Glisse pour déplacer, tire le coin pour agrandir"
-                  className="group absolute cursor-move touch-none select-none outline-1 outline-dashed outline-transparent hover:outline-green-400"
-                  style={{ left: `${o.x * 100}%`, top: `${o.y * 100}%`, width: `${o.w * 100}%`, opacity: o.opacity ?? 1, transform: o.rotate ? `rotate(${o.rotate}deg)` : undefined }}
+                  title="Glisse pour déplacer. Coin : agrandir. Bords : largeur ou hauteur libre."
+                  className={`group absolute cursor-move touch-none select-none outline-1 outline-dashed ${selOverlay === o.id ? "outline-green-400" : "outline-transparent hover:outline-green-400"}`}
+                  style={{ left: `${o.x * 100}%`, top: `${o.y * 100}%`, width: `${o.w * 100}%`, height: o.h ? `${o.h * 100}%` : undefined, opacity: o.opacity ?? 1, transform: o.rotate ? `rotate(${o.rotate}deg)` : undefined }}
                 >
-                  <img
-                    src={stickerUrl(o.file)}
-                    alt=""
-                    draggable={false}
-                    className="pointer-events-none block w-full"
-                    style={{ borderRadius: o.shape === "circle" ? "50%" : o.shape === "rounded" ? "12%" : undefined, aspectRatio: o.shape === "circle" ? "1" : undefined, objectFit: o.shape === "circle" ? "cover" : undefined }}
-                  />
-                  <span onPointerDown={(e) => dragOverlay(e, o, "size")} className="absolute -bottom-1.5 -right-1.5 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-black bg-green-400 opacity-0 group-hover:opacity-100" />
+                  <div
+                    className="h-full w-full overflow-hidden"
+                    style={{
+                      boxSizing: "border-box",
+                      background: o.border ? o.border.color : undefined,
+                      padding: o.border ? `${o.border.size * o.w * 100}%` : undefined,
+                      borderRadius: o.shape === "circle" ? "50%" : o.shape === "rounded" ? "12%" : undefined,
+                      aspectRatio: o.shape === "circle" && !o.h ? "1" : undefined,
+                    }}
+                  >
+                    <div className="h-full w-full" style={{ boxSizing: "border-box", background: o.bg ? o.bg.color : undefined, padding: o.bg ? `${o.bg.pad * o.w * 100}%` : undefined }}>
+                      <KeyedImg src={stickerUrl(o.file)} removeBg={o.removeBg ?? null} style={{ display: "block", width: "100%", height: o.h || o.shape === "circle" ? "100%" : undefined, objectFit: o.shape === "circle" && !o.h ? "cover" : "fill", transform: `scale(${o.flipH ? -1 : 1}, ${o.flipV ? -1 : 1})` }} />
+                    </div>
+                  </div>
+                  {(
+                    [
+                      ["size", "-bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-full"],
+                      ["width", "-right-1.5 top-1/2 h-6 w-3 -translate-y-1/2 cursor-ew-resize rounded"],
+                      ["height", "-bottom-1.5 left-1/2 h-3 w-6 -translate-x-1/2 cursor-ns-resize rounded"],
+                    ] as const
+                  ).map(([mode, cls]) => (
+                    <span key={mode} onPointerDown={(e) => dragOverlay(e, o, mode)} className={`absolute border-2 border-black bg-green-400 ${cls} ${selOverlay === o.id ? "" : "opacity-0 group-hover:opacity-100"}`} />
+                  ))}
                 </div>
               ) : (
                 <div
@@ -1473,7 +1541,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
         </div>
 
         {/* Écran large : lecture et timeline restent collées en bas pendant qu'on règle les outils. */}
-        <div className="space-y-2 lg:sticky lg:bottom-0 lg:z-10 lg:-mx-2 lg:rounded-t-xl lg:border-t lg:border-zinc-800 lg:bg-[#0b0b10] lg:px-2 lg:pb-2 lg:pt-2">
+        <div className="montage-dock space-y-2">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <button onClick={togglePlay} className="rounded-lg bg-zinc-100 px-3 py-1.5 font-semibold text-black hover:bg-white">{playing ? "❚❚ Pause" : "▶ Lire"}</button>
           <button onClick={() => setBigPreview(!bigPreview)} className="rounded-lg border border-zinc-700 px-2 py-1.5 text-xs hover:bg-zinc-800" title="Agrandir l'aperçu">{bigPreview ? "⤡ Réduire" : "⤢ Agrandir"}</button>

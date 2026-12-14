@@ -529,6 +529,12 @@ const OverlaySchema = z.object({
   rotate: z.number().min(-360).max(360).optional(),
   mute: z.boolean().optional(),
   shape: z.enum(["rect", "circle", "rounded"]).optional(),
+  h: z.number().min(0.02).max(1).optional(),
+  flipH: z.boolean().optional(),
+  flipV: z.boolean().optional(),
+  bg: z.object({ color: z.string().max(9), pad: z.number().min(0).max(0.4) }).nullable().optional(),
+  border: z.object({ color: z.string().max(9), size: z.number().min(0).max(0.2) }).nullable().optional(),
+  removeBg: z.object({ color: z.string().max(9), tol: z.number().min(0.01).max(0.6) }).nullable().optional(),
 });
 const WordSchema = z.object({ text: z.string(), start: z.number(), end: z.number() });
 const CueSchema = z.object({ id: z.string(), start: z.number(), end: z.number(), text: z.string().max(500), words: z.array(WordSchema) });

@@ -53,7 +53,7 @@ export type Clip = {
   mask?: ClipMask;
 };
 /** Calque posé sur toute la vidéo : image (sticker, logo) ou vidéo incrustée (PiP). Positions et taille en fraction de l'image. */
-export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded" };
+export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded"; /** Hauteur libre (fraction de la hauteur de l'image) : sans elle, les proportions d'origine sont gardées. */ h?: number; flipH?: boolean; flipV?: boolean; /** Fond de couleur derrière l'élément, avec une marge (fraction de sa largeur). */ bg?: { color: string; pad: number } | null; /** Contour de couleur (épaisseur en fraction de la largeur). */ border?: { color: string; size: number } | null; /** Rend transparente une couleur de l'image (fond uni). */ removeBg?: { color: string; tol: number } | null; };
 export type MusicOptions = { file: string; volume?: number; startS?: number; fadeInS?: number; fadeOutS?: number; duck?: boolean };
 export type MontageRequest = {
   name?: string;
@@ -524,12 +524,34 @@ async function buildGraph(req: MontageRequest, files: string[], audios: boolean[
       const st = Math.max(0, o.start).toFixed(3);
       const en = Math.min(total, o.end).toFixed(3);
       const op = Math.max(0, Math.min(1, o.opacity ?? 1));
-      const parts = [o.kind === "video" ? `trim=duration=${(o.end - o.start).toFixed(3)},setpts=PTS-STARTPTS+${st}/TB` : `setpts=PTS-STARTPTS+${st}/TB`, `scale=${ow}:-2`, "format=rgba"];
+      // Marge du fond et contour : pris sur la largeur totale de l'élément, comme dans l'aperçu.
+      const even = (n: number) => Math.max(0, Math.round(n / 2) * 2);
+      const padPx = o.bg ? even(Math.min(0.4, Math.max(0, o.bg.pad)) * ow) : 0;
+      const borderPx = o.border ? even(Math.min(0.2, Math.max(0, o.border.size)) * ow) : 0;
+      const innerW = Math.max(8, ow - 2 * (padPx + borderPx));
+      const totalH = o.h ? Math.max(8, even(Math.min(1, o.h) * H)) : 0;
+      const innerH = totalH ? Math.max(8, totalH - 2 * (padPx + borderPx)) : -2;
+      const parts = [o.kind === "video" ? `trim=duration=${(o.end - o.start).toFixed(3)},setpts=PTS-STARTPTS+${st}/TB` : `setpts=PTS-STARTPTS+${st}/TB`, `scale=${innerW}:${innerH}`, "format=rgba"];
+      if (o.flipH) parts.push("hflip");
+      if (o.flipV) parts.push("vflip");
+      if (o.removeBg) parts.push(`colorkey=${ffColor(o.removeBg.color, "white")}:${Math.min(0.6, Math.max(0.01, o.removeBg.tol)).toFixed(3)}:0.02`);
+      // Fond : une plaque de couleur pleine sous l'image (y compris là où l'image est transparente), marge comprise.
+      let head = `[${idx}:v]`;
+      if (o.bg) {
+        parts.push(`pad=iw+${2 * padPx}:ih+${2 * padPx}:${padPx}:${padPx}:color=black@0`, `split[ofg${k}][otmp${k}]`);
+        filters.push(`${head}${parts.join(",")}`);
+        filters.push(`[otmp${k}]drawbox=x=0:y=0:w=iw:h=ih:color=${ffColor(o.bg.color, "black")}:t=fill:replace=1[obg${k}]`);
+        filters.push(`[obg${k}][ofg${k}]overlay=format=auto[obase${k}]`);
+        head = `[obase${k}]`;
+        parts.length = 0;
+        parts.push("format=rgba");
+      }
+      if (o.border && borderPx) parts.push(`pad=iw+${2 * borderPx}:ih+${2 * borderPx}:${borderPx}:${borderPx}:color=${ffColor(o.border.color, "white")}`);
       if (o.rotate) parts.push(`rotate=${((o.rotate * Math.PI) / 180).toFixed(4)}:c=none:ow=rotw(iw):oh=roth(ih)`);
       if (o.shape === "circle") parts.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte((X-W/2)*(X-W/2)+(Y-H/2)*(Y-H/2),(min(W,H)/2)*(min(W,H)/2)),alpha(X,Y),0)'`);
       else if (o.shape === "rounded") parts.push(`geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(X,W*0.12)*lt(Y,W*0.12)*gt((X-W*0.12)*(X-W*0.12)+(Y-W*0.12)*(Y-W*0.12),W*W*0.0144)+gt(X,W-W*0.12)*lt(Y,W*0.12)*gt((X-W+W*0.12)*(X-W+W*0.12)+(Y-W*0.12)*(Y-W*0.12),W*W*0.0144)+lt(X,W*0.12)*gt(Y,H-W*0.12)*gt((X-W*0.12)*(X-W*0.12)+(Y-H+W*0.12)*(Y-H+W*0.12),W*W*0.0144)+gt(X,W-W*0.12)*gt(Y,H-W*0.12)*gt((X-W+W*0.12)*(X-W+W*0.12)+(Y-H+W*0.12)*(Y-H+W*0.12),W*W*0.0144),0,alpha(X,Y))'`);
       if (op < 0.999) parts.push(`colorchannelmixer=aa=${op.toFixed(3)}`);
-      filters.push(`[${idx}:v]${parts.join(",")}[ov${k}]`);
+      filters.push(`${head}${parts.join(",")}[ov${k}]`);
       const outLabel = `[vo${k}]`;
       filters.push(`${vOut}[ov${k}]overlay=x=${Math.round(Math.max(0, Math.min(1, o.x)) * W)}:y=${Math.round(Math.max(0, Math.min(1, o.y)) * H)}:enable='between(t,${st},${en})':eof_action=pass:format=auto${outLabel}`);
       vOut = outLabel;
