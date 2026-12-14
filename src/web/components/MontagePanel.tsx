@@ -448,7 +448,16 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     const tt = Math.max(0, Math.min(total, t));
     setHead(tt);
     seekTo(tt, playing);
+    // Le morceau sous la barre rouge devient le morceau sélectionné : les outils (gomme, effets) s'appliquent à lui.
+    const loc = locate(tt);
+    if (loc && clipsRef.current[loc.index]) setSel(clipsRef.current[loc.index].uid);
   };
+  // À la pause aussi : on travaille sur le morceau où la lecture s'est arrêtée.
+  useEffect(() => {
+    if (playing) return;
+    const loc = locate(headRef.current);
+    if (loc && clipsRef.current[loc.index]) setSel(clipsRef.current[loc.index].uid);
+  }, [playing]);
   const goToRef = useRef(goTo);
   goToRef.current = goTo;
   const trackRef = useRef<HTMLDivElement>(null);
@@ -893,7 +902,11 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     if (playing) setEraseShot(null);
   }, [playing]);
   /** Zones du clip (l'ancienne gomme « tout le clip » compte comme une zone). */
-  const zonesOf = (c: TClip): LiveZone[] => [...(c.erase ? [{ mask: c.erase, start: c.inS, end: c.outS }] : []), ...(c.erases ?? [])];
+  // Seules comptent les zones qui tombent dans ce morceau (après une coupe, chaque morceau garde les siennes).
+  const zonesOf = (c: TClip): LiveZone[] =>
+    [...(c.erase ? [{ mask: c.erase, start: c.inS, end: c.outS }] : []), ...(c.erases ?? [])]
+      .filter((z) => z.end > c.inS + 0.001 && z.start < c.outS - 0.001)
+      .map((z) => ({ ...z, start: Math.max(z.start, c.inS), end: Math.min(z.end, c.outS) }));
   const setZones = (c: TClip, z: LiveZone[]) => update(c.uid, { erase: null, erases: z.map((x) => ({ ...x, start: Math.round(x.start * 1000) / 1000, end: Math.round(x.end * 1000) / 1000 })) });
   /** Instant affiché, en secondes de la vidéo source du clip. */
   const srcTime = (c: TClip) => Math.max(c.inS, Math.min(c.outS, videoRef.current?.currentTime ?? c.inS));
@@ -943,7 +956,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
         notify("Zone enregistrée. Ajuste la peinture pour la suite, puis continue.");
       } else {
         setErasing(null);
-        notify(next ? "Fin du clip atteinte." : "Zone enregistrée jusqu'à la fin du clip. Règle sa fin avec « Finit ici » si besoin.");
+        notify(next ? "Fin du morceau atteinte." : "Zone enregistrée jusqu'à la fin de ce morceau. Règle sa fin avec « Finit ici » si besoin.");
       }
     } catch (e) {
       notify((e as Error).message);
@@ -1479,7 +1492,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                         <span className="text-zinc-400">Se placer :</span>
                         <button onClick={() => goTo(head - FRAME / selected.speed)} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800" title="Reculer d'une image">◀ image</button>
                         <button onClick={() => goTo(head + FRAME / selected.speed)} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800" title="Avancer d'une image">image ▶</button>
-                        <span className="ml-1 font-mono text-zinc-300">{fmtS(Math.max(0, head - selStart))} dans le clip</span>
+                        <span className="ml-1 font-mono text-zinc-300">{fmtS(Math.max(0, head - selStart))} dans ce morceau</span>
+                        <span className="text-zinc-500">(morceau de {fmtS(selStart)} à {fmtS(selStart + clipLen(selected))} du montage)</span>
                       </div>
                       {erasing ? (
                         <div className="mt-2 space-y-2">
@@ -1490,7 +1504,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                             <button onClick={() => eraserRef.current?.clear()} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Tout enlever</button>
                           </div>
                           <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <button onClick={() => applyErase(selected, false)} disabled={eraseBusy} className="rounded-lg bg-green-500 px-3 py-1.5 font-semibold text-black disabled:opacity-50">{eraseBusy ? "Enregistrement…" : erasing.index !== null ? "✅ Enregistrer la retouche" : "✅ Appliquer jusqu'à la fin du clip"}</button>
+                            <button onClick={() => applyErase(selected, false)} disabled={eraseBusy} className="rounded-lg bg-green-500 px-3 py-1.5 font-semibold text-black disabled:opacity-50">{eraseBusy ? "Enregistrement…" : erasing.index !== null ? "✅ Enregistrer la retouche" : "✅ Appliquer jusqu'à la fin de ce morceau"}</button>
                             <button onClick={() => applyErase(selected, true)} disabled={eraseBusy} className="rounded-lg border border-green-600 px-3 py-1.5 font-semibold text-green-300 disabled:opacity-50" title="L'élément bouge : cette peinture ne vaut que pour la durée choisie, puis tu ajustes pour la suite">✅ Appliquer pour</button>
                             <select value={eraseStep} onChange={(e) => setEraseStep(Number(e.target.value))} className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5">
                               <option value={FRAME}>1 image</option>
@@ -1533,7 +1547,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                           ) : null}
                         </div>
                       )}
-                      <p className="mt-1 text-[11px] text-zinc-500">Élément fixe : une seule zone suffit, règle son début et sa fin. Élément qui bouge : peins-le, « Appliquer pour » une courte durée (jusqu'à 1 image), ajuste la peinture, et ainsi de suite. Le fond est recalculé à chaque image.</p>
+                      <p className="mt-1 text-[11px] text-zinc-500">La gomme agit sur le morceau où se trouve la barre rouge de la timeline : place la barre, ou clique le morceau. Couper un clip ne coupe pas le son : les morceaux s'enchaînent, chacun avec son son. Élément fixe : une seule zone suffit, règle son début et sa fin. Élément qui bouge : peins-le, « Appliquer pour » une courte durée (jusqu'à 1 image), ajuste la peinture, et ainsi de suite. Le fond est recalculé à chaque image.</p>
                     </div>
                     <ClipTools clip={selected} update={(patch) => update(selected.uid, patch)} sources={pipSources.map((p) => ({ label: p.label, source: p.source }))} />
                     <div className="text-xs text-zinc-500">Dans le montage : de {fmtS(selStart)} à {fmtS(selStart + clipLen(selected))}.</div>
@@ -1842,6 +1856,9 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                 className={`relative h-full overflow-hidden border-r border-black/50 px-3 py-1 text-xs ${sel === c.uid ? "ring-2 ring-inset ring-green-400" : ""}`}
                 title={`${c.name} : ${fmtS(c.inS)} à ${fmtS(c.outS)}`}
               >
+                {zonesOf(c).map((z, n) => (
+                  <div key={`gz${n}`} title="Zone de gomme" className="pointer-events-none absolute bottom-0 z-10 h-1.5 bg-red-500" style={{ left: `${((z.start - c.inS) / Math.max(0.01, c.outS - c.inS)) * 100}%`, width: `${Math.max(0.5, ((z.end - z.start) / Math.max(0.01, c.outS - c.inS)) * 100)}%` }} />
+                ))}
                 {showThumbs ? (
                   <div
                     className="pointer-events-none absolute inset-0 opacity-70"
