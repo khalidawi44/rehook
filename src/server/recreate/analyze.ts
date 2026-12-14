@@ -1,6 +1,7 @@
 // Analyse de la vidéo source : téléchargement, images clés, transcription
 // (sous-titres automatiques TikTok, sinon Whisper si OPENAI_API_KEY), texte incrusté.
 // Le résultat est gardé dans data/analysis/<id vidéo>/ pour les relances.
+import { downloadGenericVideo } from "../providers/ytdlp.js";
 import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "../paths.js";
@@ -65,12 +66,26 @@ async function whisper(audioFile: string, language: string | undefined, log: (l:
 }
 
 /** Fichier mp4 de la vidéo source, téléchargé une fois dans data/analysis/<id>/ (lecteur intégré et analyse). */
+/** Dernière raison d'échec par vidéo, pour la dire à l'écran. */
+export const lastSourceError = new Map<number, string>();
+
 export async function ensureSourceFile(video: VideoRow, log: (l: string) => void = () => {}): Promise<string | null> {
   const dir = path.join(ANALYSIS_DIR, String(video.id));
   const mp4 = path.join(dir, "source.mp4");
   if (fs.existsSync(mp4) && fs.statSync(mp4).size > 0) return mp4;
-  if (video.source === "demo" || !/tiktok\.com/.test(video.url)) return null;
+  if (video.source === "demo") return null;
   fs.mkdirSync(dir, { recursive: true });
+  if (!/tiktok\.com/.test(video.url)) {
+    // YouTube, Instagram, etc. : téléchargement par yt-dlp.
+    try {
+      await downloadGenericVideo(video.url, mp4);
+      return mp4;
+    } catch (e) {
+      lastSourceError.set(video.id, (e as Error).message);
+      log(`vidéo source : ${(e as Error).message}`);
+      return null;
+    }
+  }
   try {
     const detail = await fetchTikTokVideoDetail(video.url, video.source);
     if (!detail.playAddr) return null;

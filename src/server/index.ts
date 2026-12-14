@@ -27,7 +27,7 @@ import { discoveryMode, importUrls, log, runCollection, runState, runWatch, sche
 import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
-import { ensureSourceFile } from "./recreate/analyze.js";
+import { ensureSourceFile, lastSourceError } from "./recreate/analyze.js";
 import { MUSIC_DIR, CLIP_EFFECTS, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
@@ -139,7 +139,7 @@ app.get(
     const video = db.prepare("SELECT * FROM videos WHERE id = ?").get(Number(req.params.id)) as VideoRow | undefined;
     if (!video) return void res.status(404).json({ error: "Vidéo introuvable" });
     const file = await ensureSourceFile(video, (l) => console.warn("[rehook]", l));
-    if (!file) return void res.status(404).json({ error: "Vidéo d'origine indisponible (démo, ou TikTok a refusé le fichier)" });
+    if (!file) return void res.status(404).json({ error: lastSourceError.get(video.id) ?? "Vidéo d'origine indisponible (démo, ou le site a refusé le fichier)" });
     if (req.query.download) {
       // Téléchargement pour monter ailleurs (CapCut, éditeur TikTok) : nom de fichier lisible.
       const account = db.prepare("SELECT handle FROM accounts WHERE id = ?").get(video.account_id) as { handle: string } | undefined;
@@ -182,8 +182,8 @@ app.post(
   asyncRoute(async (req, res) => {
     const urls = z.array(z.string()).parse(req.body?.urls ?? []);
     const text = typeof req.body?.text === "string" ? req.body.text : "";
-    const all = [...urls, ...text.split(/\s+/)].map((u) => u.trim()).filter((u) => /tiktok\.com/.test(u));
-    if (!all.length) return void res.status(400).json({ error: "Aucune URL TikTok" });
+    const all = [...urls, ...text.split(/\s+/)].map((u) => u.trim()).filter((u) => /^https?:\/\/\S+\.\S+/i.test(u));
+    if (!all.length) return void res.status(400).json({ error: "Aucun lien reconnu (il doit commencer par https://)" });
     res.json(await importUrls(all));
   }),
 );

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { IS_STATIC } from "../staticApi";
 import { api, fmtDuration, fmtNum, timeAgo, type Snapshot, type VideoCard } from "../api";
 import { Modal } from "./Modal";
 import { sendToMontage } from "../montageQueue";
@@ -67,7 +68,7 @@ export const VideoModal: React.FC<{
           {playerError ? <p className="mt-2 text-xs text-zinc-500">Lecture impossible ici (TikTok n'a pas fourni le fichier). Le lien ci-dessous ouvre la vidéo sur TikTok.</p> : null}
           {!playerError && card.source !== "demo" ? <p className="mt-1 text-center text-xs text-zinc-500">Vidéo d'origine, sans les sous-titres du lecteur TikTok</p> : null}
           <a href={card.url} target="_blank" rel="noreferrer" className="mt-3 block rounded-lg border border-zinc-700 px-3 py-2 text-center text-sm hover:bg-zinc-800">
-            {card.platform === "youtube" ? "Ouvrir sur YouTube" : "Ouvrir sur TikTok"} ↗
+            {card.platform === "youtube" ? "Ouvrir sur YouTube" : card.platform && card.platform !== "tiktok" ? "Ouvrir la page d'origine" : "Ouvrir sur TikTok"} ↗
           </a>
         </div>
         <div className="space-y-4 text-sm">
@@ -101,7 +102,7 @@ export const VideoModal: React.FC<{
             <button onClick={onRecreate} className="rounded-xl bg-green-500 px-4 py-2 font-semibold text-black hover:bg-green-400">
               ↻ Recréer cette vidéo
             </button>
-            {card.platform !== "youtube" ? (
+            {!IS_STATIC || card.platform !== "youtube" ? (
               <>
             <button
               onClick={() => {

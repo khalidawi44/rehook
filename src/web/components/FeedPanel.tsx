@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { IS_STATIC } from "../staticApi";
 import { api, fmtNum, type VideoCard } from "../api";
 import { sendToMontage } from "../montageQueue";
 
@@ -187,10 +188,10 @@ export const FeedPanel: React.FC<{
                 <Btn onClick={() => save(c)} icon={c.favorite ? "💾" : "🔖"} label={c.favorite ? "Enregistrée" : "Enregistrer"} active={c.favorite} title="Garder pour plus tard" />
                 <Btn onClick={() => follow(c)} icon={c.account.followed ? "✓" : "➕"} label={c.account.followed ? "Suivi" : "Suivre"} active={c.account.followed} title={`Suivre @${c.account.handle}`} />
                 <Btn onClick={() => onRecreate(c)} icon="↻" label="Recréer" />
-                {c.platform !== "youtube" ? <Btn onClick={() => { sendToMontage({ source: { kind: "video", id: String(c.id) }, name: `@${c.account.handle} : ${c.caption.slice(0, 60)}`, url: `/api/videos/${c.id}/media`, durationS: c.durationS }); notify("Envoyée au montage."); }} icon="✂️" label="Montage" /> : null}
-                {c.platform !== "youtube" ? <Btn onClick={() => { const a = document.createElement("a"); a.href = `/api/videos/${c.id}/media?download=1`; a.download = ""; a.click(); notify("Téléchargement lancé : importe le fichier dans CapCut."); }} icon="⬇" label="CapCut" title="Télécharger pour CapCut" /> : null}
+                {!IS_STATIC || c.platform !== "youtube" ? <Btn onClick={() => { sendToMontage({ source: { kind: "video", id: String(c.id) }, name: `@${c.account.handle} : ${c.caption.slice(0, 60)}`, url: `/api/videos/${c.id}/media`, durationS: c.durationS }); notify("Envoyée au montage."); }} icon="✂️" label="Montage" /> : null}
+                {!IS_STATIC || c.platform !== "youtube" ? <Btn onClick={() => { const a = document.createElement("a"); a.href = `/api/videos/${c.id}/media?download=1`; a.download = ""; a.click(); notify("Téléchargement lancé : importe le fichier dans CapCut."); }} icon="⬇" label="CapCut" title="Télécharger pour CapCut" /> : null}
                 <Btn onClick={() => onOpen(c)} icon="📄" label="Fiche" />
-                <Btn onClick={() => window.open(c.url, "_blank")} icon="↗" label={c.platform === "youtube" ? "YouTube" : "TikTok"} />
+                <Btn onClick={() => window.open(c.url, "_blank")} icon="↗" label={c.platform === "youtube" ? "YouTube" : c.platform && c.platform !== "tiktok" ? "Page" : "TikTok"} />
               </div>
             </section>
           );

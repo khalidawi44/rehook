@@ -2,6 +2,7 @@
 // - Découverte (toutes les N minutes) : comptes suivis, hashtags, mots-clés.
 // - Veille (toutes les 2 minutes par défaut) : relecture des compteurs des
 //   vidéos récentes, détection « ça explose », alertes.
+import { fetchGenericVideo } from "./providers/ytdlp.js";
 import { db, followedHandles, followedYouTube, getSettings, now, upsertVideo, type CollectedVideo, type VideoRow } from "./db.js";
 import { fetchYouTubeFeed, resolveYouTubeChannel } from "./providers/youtube.js";
 import { cacheCover } from "./covers.js";
@@ -233,7 +234,7 @@ export async function importUrls(urls: string[]): Promise<{ ok: number; errors: 
   const ids: number[] = [];
   for (const u of urls) {
     try {
-      const cv = await fetchTikTokVideo(u, "import");
+      const cv = /tiktok\.com/.test(u) ? await fetchTikTokVideo(u, "import") : await fetchGenericVideo(u, "import");
       const { video, isNew } = upsertVideo(cv);
       if (!video.channel_id) db.prepare("UPDATE videos SET channel_id = ? WHERE id = ?").run(getSettings().activeChannel, video.id);
       detectAlert(video, isNew);
