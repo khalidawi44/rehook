@@ -78,7 +78,8 @@ async function maskBoxes(scaledName: string, W: number, H: number): Promise<{ x:
 
 /**
  * Morceau de chaîne de filtres qui efface les zones peintes : chaque zone est refaite à partir des pixels de son
- * pourtour (delogo, rapide), puis on ne garde ce remplissage que sous le coup de brosse, bords adoucis.
+ * pourtour (delogo, rapide, recalculé à chaque image), avec un léger grain pour ne pas paraître lisse, puis on ne
+ * garde ce remplissage que sous le coup de brosse, bords adoucis.
  */
 async function eraseGraph(maskFile: string, W: number, H: number, tag: string): Promise<string> {
   const scaled = await scaledMask(maskFile, W, H);
@@ -87,7 +88,7 @@ async function eraseGraph(maskFile: string, W: number, H: number, tag: string): 
   if (!boxes.length) return "";
   const fill = boxes.map((b) => `delogo=x=${b.x}:y=${b.y}:w=${b.w}:h=${b.h}`).join(",");
   const soft = Math.max(1, Math.round(W / 270));
-  return `format=gbrp,split[eo${tag}][et${tag}];[et${tag}]${fill}[ed${tag}];movie=${scaled},format=gray,gblur=sigma=${soft},format=gbrp[em${tag}];[eo${tag}][ed${tag}][em${tag}]maskedmerge,format=yuv420p`;
+  return `format=gbrp,split[eo${tag}][et${tag}];[et${tag}]${fill},noise=alls=5:allf=t[ed${tag}];movie=${scaled},format=gray,gblur=sigma=${soft},format=gbrp[em${tag}];[eo${tag}][ed${tag}][em${tag}]maskedmerge,format=yuv420p`;
 }
 
 /** Aperçu de la gomme sur une image fixe : même filtre qu'à l'export. */

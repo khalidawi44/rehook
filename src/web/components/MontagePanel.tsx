@@ -1464,7 +1464,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                           ) : null}
                         </div>
                       )}
-                      <p className="mt-1 text-[11px] text-zinc-500">La gomme vaut pour tout le clip sélectionné. Si l'emoji n'apparaît qu'un moment, coupe le clip avant et après (« Couper au curseur ») et gomme seulement ce morceau. L'aperçu en lecture ne montre pas l'effacement : il est visible avec « Voir le résultat ici » et dans la vidéo exportée.</p>
+                      <p className="mt-1 text-[11px] text-zinc-500">La gomme agit sur tout le clip, et le fond est recalculé à chaque image : si le plan change, le remplissage suit le nouveau plan. Elle efface ce qui reste au même endroit de l'écran (emoji, logo, texte incrusté). Déplace le curseur de la timeline et clique « Voir le résultat ici » pour vérifier à plusieurs moments. Si l'emoji n'apparaît qu'un moment, coupe le clip avant et après et gomme seulement ce morceau.</p>
                     </div>
                     <ClipTools clip={selected} update={(patch) => update(selected.uid, patch)} sources={pipSources.map((p) => ({ label: p.label, source: p.source }))} />
                     <div className="text-xs text-zinc-500">Dans le montage : de {fmtS(selStart)} à {fmtS(selStart + clipLen(selected))}.</div>
