@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import type { Express } from "express";
+import express, { type Express } from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
@@ -43,11 +43,26 @@ export const RECITERS: Record<string, string> = {
   Abdul_Basit_Murattal_64kbps: "Abdul Basit",
 };
 export const VOICES = {
-  "grand-pere": "Grand-père (Yves, posé et naturel)",
-  "grand-pere-doux": "Grand-père, débit normal",
-  tom: "Tom grand-père (Piper, si installé)",
+  naturelle: "Rémy, voix naturelle et fluide (gratuite)",
+  "naturelle-posee": "Rémy, un peu plus posé (gratuite)",
+  henri: "Henri, voix grave (gratuite)",
+  elevenlabs: "ElevenLabs : ta voix ou une voix choisie (clé dans .env)",
+  openai: "OpenAI, voix Onyx (clé dans .env)",
+  "grand-pere": "Ancienne voix Yves (plus robotique)",
+  tom: "Tom (Piper, si installé)",
 } as const;
-export type MiftahVoice = keyof typeof VOICES;
+/** Voix Edge et débit pour chaque choix gratuit. */
+const EDGE_OF: Record<string, { v: string; rate: string; pitch?: string }> = {
+  naturelle: { v: "fr-FR-RemyMultilingualNeural", rate: process.env.MIFTAH_EDGE_RATE || "+4%" },
+  "naturelle-posee": { v: "fr-FR-RemyMultilingualNeural", rate: "-2%" },
+  henri: { v: "fr-FR-HenriNeural", rate: "+2%" },
+  "grand-pere": { v: "fr-FR-YvesNeural", rate: "-7%", pitch: "-6Hz" },
+  "grand-pere-doux": { v: "fr-FR-YvesNeural", rate: "-4%", pitch: "-3Hz" },
+};
+/** Passages qu'on peut remplacer par une voix importée (enregistrement perso, voix faite ailleurs). */
+export const IMPORT_KEYS = ["verset", "question", "hadith", "suite", "site"] as const;
+export const VOIX_DIR = path.join(PUBLIC_DIR, "miftah-voix");
+export type MiftahVoice = keyof typeof VOICES | "grand-pere-doux";
 
 // Mots qui signalent un être vivant à l'écran (personnes, animaux) : clip écarté d'office.
 const LIVING = /\b(astronaut|astronauts|crew|people|person|man|woman|men|women|child|children|kid|interview|briefing|conference|press|speaks|speaker|talks|scientist|engineer|engineers|team|employee|students|student|portrait|face|hands?|animal|animals|bird|birds|fish|dog|cat|monkey|mouse|mice|insect|plant workers|spacewalk|eva|meeting|ceremony|award|visit|visitors|tour|presentation|lecture|launch party|crowd|public|family|director|administrator|says|explains|mules?|horses?|cows?|sheep|camels?|goats?|whales?|dolphins?|turtles?|penguins?|bears?|wildlife|this week|news|host|anchor|reporter|b-roll: (?:pack|team|crew)|pilot|pilots|researchers?|volunteers?|selfie)\b/i;
@@ -63,7 +78,9 @@ export const MiftahRequest = z.object({
   episode: z.number().int().min(1).default(1),
   title: z.string().min(1),
   subtitle: z.string().default(""),
-  voice: z.enum(["grand-pere", "grand-pere-doux", "tom"]).default("grand-pere"),
+  voice: z.enum(["naturelle", "naturelle-posee", "henri", "elevenlabs", "openai", "grand-pere", "grand-pere-doux", "tom"]).default("naturelle"),
+  /** Voix importées : clé (scene-1…, verset, question, hadith, suite, site) vers un fichier de data/public/miftah-voix. */
+  imports: z.record(z.string(), z.string()).default({}),
   sourate: z.number().int().min(1).max(114),
   from: z.number().int().min(1),
   to: z.number().int().min(1),
@@ -190,15 +207,34 @@ export async function speak(text: string, voice: MiftahVoice, dir: string, name:
     });
     await ffmpeg(["-i", raw + ".wav", "-af", await grandpaFilter(0.9), "-ar", "44100", "-b:a", "160k", out]);
     fs.rmSync(raw + ".wav", { force: true });
+  } else if (voice === "elevenlabs" || voice === "openai") {
+    const key = voice === "elevenlabs" ? process.env.ELEVENLABS_API_KEY && process.env.ELEVENLABS_VOICE_ID : process.env.OPENAI_API_KEY;
+    if (!key) throw new Error(voice === "elevenlabs" ? "Voix ElevenLabs : mets ELEVENLABS_API_KEY et ELEVENLABS_VOICE_ID dans E:\\REHOOK\\.env" : "Voix OpenAI : mets OPENAI_API_KEY dans E:\\REHOOK\\.env");
+    const r =
+      voice === "elevenlabs"
+        ? await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${process.env.ELEVENLABS_VOICE_ID}?output_format=mp3_44100_128`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "xi-api-key": process.env.ELEVENLABS_API_KEY! },
+            body: JSON.stringify({ text: spoken(text), model_id: process.env.ELEVENLABS_MODEL || "eleven_multilingual_v2", voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.2 } }),
+          })
+        : await fetch("https://api.openai.com/v1/audio/speech", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+            body: JSON.stringify({ model: process.env.OPENAI_TTS_MODEL || "gpt-4o-mini-tts", voice: process.env.OPENAI_TTS_VOICE || "onyx", input: spoken(text), instructions: "Voix française d'un grand-père sage et chaleureux, débit naturel, ton calme et rassurant.", response_format: "mp3" }),
+          });
+    if (!r.ok) throw new Error(`${voice} a répondu ${r.status} : ${(await r.text()).slice(0, 200)}`);
+    fs.writeFileSync(raw + ".mp3", Buffer.from(await r.arrayBuffer()));
+    await ffmpeg(["-i", raw + ".mp3", "-af", "loudnorm=I=-16:TP=-1.5", "-ar", "44100", "-b:a", "160k", out]);
+    fs.rmSync(raw + ".mp3", { force: true });
   } else {
     const { MsEdgeTTS, OUTPUT_FORMAT } = await import("msedge-tts");
+    const ev = EDGE_OF[voice] ?? EDGE_OF.naturelle;
     const tts = new MsEdgeTTS();
-    await tts.setMetadata(process.env.MIFTAH_EDGE_VOICE || "fr-FR-YvesNeural", OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3, { wordBoundaryEnabled: true });
+    await tts.setMetadata((voice === "naturelle" && process.env.MIFTAH_EDGE_VOICE) || ev.v, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3, { wordBoundaryEnabled: true });
     const tmp = raw + "-dir";
     fs.mkdirSync(tmp, { recursive: true });
     const safe = spoken(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    const doux = voice === "grand-pere-doux";
-    const r = await tts.toFile(tmp, safe, { rate: doux ? "-4%" : "-7%", pitch: doux ? "-3Hz" : "-6Hz" });
+    const r = await tts.toFile(tmp, safe, ev.pitch ? { rate: ev.rate, pitch: ev.pitch } : { rate: ev.rate });
     tts.close();
     try {
       const meta = JSON.parse(fs.readFileSync(r.metadataFilePath!, "utf8")) as unknown;
@@ -216,7 +252,8 @@ export async function speak(text: string, voice: MiftahVoice, dir: string, name:
     } catch {
       words = [];
     }
-    await ffmpeg(["-i", r.audioFilePath, "-af", await grandpaFilter(1), "-ar", "44100", "-b:a", "160k", out]);
+    // Voix naturelle : aucun traitement qui la rendrait métallique, juste le volume.
+    await ffmpeg(["-i", r.audioFilePath, "-af", ev.pitch ? await grandpaFilter(1) : "loudnorm=I=-16:TP=-1.5", "-ar", "44100", "-b:a", "160k", out]);
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   const d = (await mediaDuration(out)) ?? 3;
@@ -470,20 +507,30 @@ async function run(job: MiftahJob) {
   step("Verset et récitation", 0.04);
   const verse = await buildVerse(req, dir, rel, log);
 
-  step("Voix du grand-père", 0.1);
+  step("Voix off", 0.1);
   const segs: MiftahSegment[] = [];
-  const say = async (text: string, name: string) => speak(text, req.voice, dir, name);
+  const say = async (text: string, name: string, key = "") => {
+    const imp = key && req.imports[key] ? path.join(VOIX_DIR, path.basename(req.imports[key])) : "";
+    if (imp && fs.existsSync(imp)) {
+      log(`Voix importée pour « ${key} » : ${path.basename(imp)}`);
+      const out = path.join(dir, name + ".mp3");
+      await ffmpeg(["-i", imp, "-af", "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,loudnorm=I=-16:TP=-1.5", "-ac", "1", "-ar", "44100", "-b:a", "160k", out]);
+      const d = (await mediaDuration(out)) ?? 3;
+      return { file: out, durationS: d, words: spread(text, d) };
+    }
+    return speak(text, req.voice, dir, name);
+  };
   const relOf = (f: string) => `${rel}/${path.basename(f)}`;
   const voiced: { s: (typeof req.scenes)[number]; v: Awaited<ReturnType<typeof say>> }[] = [];
   for (let i = 0; i < req.scenes.length; i++) {
-    voiced.push({ s: req.scenes[i], v: await say(req.scenes[i].text, `voix-${i + 1}`) });
-    step(`Voix du grand-père (${i + 1}/${req.scenes.length})`, 0.1 + 0.2 * ((i + 1) / req.scenes.length));
+    voiced.push({ s: req.scenes[i], v: await say(req.scenes[i].text, `voix-${i + 1}`, `scene-${i + 1}`) });
+    step(`Voix off (${i + 1}/${req.scenes.length})`, 0.1 + 0.2 * ((i + 1) / req.scenes.length));
   }
-  const intro = req.verseIntro.trim() ? await say(req.verseIntro, "voix-verset") : null;
-  const qv = await say(req.question, "voix-question");
-  const hv = await say(HADITH.spoken, "voix-hadith");
-  const nv = req.next.trim() ? await say(`Prochain épisode : ${req.next}. Abonne-toi, et aime la vidéo si elle t'a fait du bien.`, "voix-suite") : null;
-  const sv = await say("Apprends l'arabe du Coran, gratuitement, sur Miftâh.", "voix-site");
+  const intro = req.verseIntro.trim() ? await say(req.verseIntro, "voix-verset", "verset") : null;
+  const qv = await say(req.question, "voix-question", "question");
+  const hv = await say(HADITH.spoken, "voix-hadith", "hadith");
+  const nv = req.next.trim() ? await say(`Prochain épisode : ${req.next}. Abonne-toi, et aime la vidéo si elle t'a fait du bien.`, "voix-suite", "suite") : null;
+  const sv = await say("Apprends l'arabe du Coran, gratuitement, sur Miftâh.", "voix-site", "site");
 
   step("Images NASA (domaine public)", 0.32);
   const visuals: MiftahVisual[] = [];
@@ -694,7 +741,7 @@ export function registerMiftah(app: Express) {
   app.post("/api/miftah/voice-test", async (req, res) => {
     try {
       const text = String(req.body?.text || "Mon enfant, viens t'asseoir près de moi. Regarde le ciel cette nuit : chaque étoile est un signe.").slice(0, 600);
-      const voice = (String(req.body?.voice || "grand-pere") as MiftahVoice) in VOICES ? (String(req.body?.voice || "grand-pere") as MiftahVoice) : "grand-pere";
+      const voice = (String(req.body?.voice || "naturelle") as MiftahVoice) in VOICES ? (String(req.body?.voice || "naturelle") as MiftahVoice) : "naturelle";
       const dir = path.join(PUB, "essais");
       const name = `essai-${voice}-${Date.now()}`;
       const r = await speak(text, voice, dir, name);
@@ -722,6 +769,28 @@ export function registerMiftah(app: Express) {
     saveJobs();
     void pump();
     res.json(job);
+  });
+  // Voix importées : un fichier audio par passage (ton enregistrement, ou une voix faite ailleurs).
+  app.get("/api/miftah/voix", (_req, res) => {
+    fs.mkdirSync(VOIX_DIR, { recursive: true });
+    const files = fs.readdirSync(VOIX_DIR).filter((f) => /\.(mp3|wav|m4a|ogg|opus|webm|aac|flac)$/i.test(f));
+    res.json({ files: files.map((f) => ({ name: f, url: `/public/miftah-voix/${encodeURIComponent(f)}`, size: fs.statSync(path.join(VOIX_DIR, f)).size })) });
+  });
+  app.post("/api/miftah/voix", express.raw({ type: () => true, limit: "200mb" }), (req, res) => {
+    const base = String(req.query.name || "voix.mp3").normalize("NFC").replace(/[^\p{L}\p{N}._ -]/gu, "_").slice(-120);
+    if (!/\.(mp3|wav|m4a|ogg|opus|webm|aac|flac)$/i.test(base)) return res.status(400).json({ error: "Format audio attendu (mp3, wav, m4a, ogg, webm…)" });
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "Fichier vide" });
+    fs.mkdirSync(VOIX_DIR, { recursive: true });
+    let name = base;
+    for (let k = 2; fs.existsSync(path.join(VOIX_DIR, name)); k++) name = base.replace(/(\.[^.]+)$/, ` (${k})$1`);
+    fs.writeFileSync(path.join(VOIX_DIR, name), req.body);
+    res.json({ name, url: `/public/miftah-voix/${encodeURIComponent(name)}` });
+  });
+  app.delete("/api/miftah/voix/:name", (req, res) => {
+    const f = path.join(VOIX_DIR, path.basename(req.params.name));
+    if (!fs.existsSync(f)) return res.status(404).json({ error: "introuvable" });
+    fs.rmSync(f);
+    res.json({ ok: true });
   });
   app.delete("/api/miftah/jobs/:id", (req, res) => {
     const id = Number(req.params.id);

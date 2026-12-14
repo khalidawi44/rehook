@@ -22,7 +22,10 @@ type Form = {
   question: string;
   next: string;
   subject: string;
+  /** Voix importées : passage (scene-1…, verset, question, hadith, suite, site) vers fichier. */
+  imports: Record<string, string>;
 };
+type VoixFile = { name: string; url: string; size: number };
 type Hit = { id: string; title: string; kind: "video" | "image"; thumb: string | null; url: string; living: boolean };
 type Job = {
   id: number;
@@ -48,7 +51,7 @@ const START: Form = {
   episode: 3,
   title: "Les montagnes",
   subtitle: "",
-  voice: "grand-pere",
+  voice: "naturelle",
   sourate: 78,
   from: 6,
   to: 7,
@@ -59,6 +62,7 @@ const START: Form = {
   question: "",
   next: "",
   subject: "",
+  imports: {},
 };
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
@@ -86,7 +90,10 @@ const Field: React.FC<{ label: string; children: React.ReactNode; hint?: string 
 export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify }) => {
   const [f, setF] = useState<Form>(() => {
     try {
-      return { ...START, ...(JSON.parse(localStorage.getItem(KEY) || "null") ?? {}) };
+      const saved = { ...START, ...(JSON.parse(localStorage.getItem(KEY) || "null") ?? {}) } as Form;
+      // L'ancienne voix Yves était trop robotique : on passe à la voix naturelle.
+      if (saved.voice === "grand-pere" || saved.voice === "grand-pere-doux") saved.voice = "naturelle";
+      return { ...saved, imports: saved.imports ?? {} };
     } catch {
       return START;
     }
@@ -103,6 +110,52 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
   const [draftInfo, setDraftInfo] = useState<{ sources: string[]; warnings: string } | null>(null);
   const [sel, setSel] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const [voix, setVoix] = useState<VoixFile[]>([]);
+  const loadVoix = () => call<{ files: VoixFile[] }>("/api/miftah/voix").then((r) => setVoix(r.files)).catch(() => {});
+  useEffect(() => { loadVoix(); }, []);
+  const setImport = (k: string, name: string) => {
+    const imports = { ...(f.imports ?? {}) };
+    if (name) imports[k] = name;
+    else delete imports[k];
+    set({ imports });
+  };
+  const uploadVoix = async (k: string, file: File) => {
+    setBusy("voix-" + k);
+    try {
+      const r = await fetch(`/api/miftah/voix?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      const j = (await r.json()) as { name?: string; error?: string };
+      if (!r.ok || !j.name) throw new Error(j.error || `Erreur ${r.status}`);
+      await loadVoix();
+      setImport(k, j.name);
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const voixRow = (k: string, label: string) => {
+    const cur = f.imports?.[k] ?? "";
+    const url = voix.find((v) => v.name === cur)?.url;
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-zinc-400">{label} :</span>
+        <select className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1" value={cur} onChange={(e) => setImport(k, e.target.value)}>
+          <option value="">Voix choisie plus haut</option>
+          {voix.map((v) => (
+            <option key={v.name} value={v.name}>
+              {v.name}
+            </option>
+          ))}
+        </select>
+        <label className="cursor-pointer rounded-lg border border-zinc-700 px-2 py-1 hover:border-zinc-500">
+          {busy === "voix-" + k ? "Envoi…" : "Importer un son"}
+          <input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm" className="hidden" onChange={(e) => { const fl = e.target.files?.[0]; e.target.value = ""; if (fl) uploadVoix(k, fl); }} />
+        </label>
+        {url ? <audio src={url} controls className="h-8" /> : null}
+        {cur ? <Btn onClick={() => setImport(k, "")}>Retirer</Btn> : null}
+      </div>
+    );
+  };
 
   const set = (patch: Partial<Form>) => {
     setHist((h) => [...h.slice(-49), f]);
@@ -360,7 +413,7 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
               <Btn tone="stop" disabled={f.scenes.length < 2} onClick={() => { set({ scenes: f.scenes.filter((_, k) => k !== i) }); setSel(null); }}>Supprimer</Btn>
             </div>
             <div className="grid gap-2 sm:grid-cols-[2fr_1fr]">
-              <Field label="Texte lu par le grand-père">
+              <Field label="Texte lu par la voix off">
                 <textarea className={inputCls} rows={3} value={s.text} onChange={(e) => setScene(i, { text: e.target.value })} />
               </Field>
               <div className="flex flex-col gap-2">
@@ -375,6 +428,9 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
                   </div>
                 </Field>
               </div>
+            </div>
+            <div className="mt-2">
+              {voixRow(`scene-${i + 1}`, "Voix de cette scène")}
             </div>
             {s.clip ? (
               <div className="mt-2 flex items-center gap-3 rounded-lg bg-zinc-900 p-2 text-sm">
@@ -421,6 +477,18 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
         </p>
       </section>
 
+      <section className="flex flex-col gap-2 rounded-2xl border border-zinc-800 p-4">
+        <b>Voix importées (facultatif)</b>
+        <p className="text-xs text-zinc-400">
+          Tu peux remplacer la voix de synthèse par ton propre enregistrement ou par une voix faite ailleurs (ElevenLabs, téléphone…), passage par passage. Les silences du début et de la fin sont coupés et le volume est égalisé. Les fichiers sont rangés dans E:\REHOOK\data\public\miftah-voix.
+        </p>
+        {voixRow("verset", "Phrase avant le verset")}
+        {voixRow("question", "Question de fin")}
+        {voixRow("hadith", "Hadith")}
+        {voixRow("suite", "Épisode suivant")}
+        {voixRow("site", "Écran miftahcoran.fr")}
+      </section>
+
       <Btn tone="go" className="py-3 text-base" onClick={render} disabled={busy === "rendu"}>
         🎬 Créer la vidéo de l'épisode
       </Btn>
@@ -436,7 +504,7 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
               </b>
               <span className={`rounded-full px-2 text-xs ${j.status === "terminé" ? "bg-green-600" : j.status === "erreur" ? "bg-red-600" : "bg-amber-600"}`}>{j.status}</span>
               <span className="flex-1" />
-              <Btn onClick={() => { setF({ ...START, ...j.request, subject: f.subject }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Reprendre ce texte</Btn>
+              <Btn onClick={() => { setF({ ...START, ...j.request, voice: j.request.voice === "grand-pere" || j.request.voice === "grand-pere-doux" ? "naturelle" : j.request.voice, imports: j.request.imports ?? {}, subject: f.subject }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Reprendre ce texte</Btn>
               <Btn tone="stop" disabled={j.status === "en cours"} onClick={() => confirm("Supprimer cette vidéo de la liste ?") && call(`/api/miftah/jobs/${j.id}`, { method: "DELETE" }).then(() => setJobs((x) => x.filter((y) => y.id !== j.id))).catch((e) => notify(e.message))}>
                 Supprimer
               </Btn>
