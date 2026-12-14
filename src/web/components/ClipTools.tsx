@@ -4,6 +4,8 @@ import { Field, inputCls } from "./Modal";
 
 /** Champs d'un clip manipulés par les outils (sous-ensemble de TClip du montage). */
 export type ClipToolsValue = {
+  /** Gomme : masque des zones à effacer. */
+  erase?: string | null;
   speed: number;
   reverse?: boolean;
   rotate?: 0 | 90 | 180 | 270;

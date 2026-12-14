@@ -112,6 +112,7 @@ export type Clip = {
   audio?: ClipAudio | null;
   chroma?: ClipChroma | null;
   mask?: ClipMask;
+  erase?: string | null;
 };
 export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded"; /** Présent du début à la fin du montage (un logo, une marque). */ full?: boolean; /** Hauteur libre (fraction de la hauteur de l'image) : sans elle, les proportions d'origine sont gardées. */ h?: number; flipH?: boolean; flipV?: boolean; /** Fond de couleur derrière l'élément, avec une marge (fraction de sa largeur). */ bg?: { color: string; pad: number } | null; /** Contour de couleur (épaisseur en fraction de la largeur). */ border?: { color: string; size: number } | null; /** Rend transparente une couleur de l'image (fond uni). */ removeBg?: { color: string; tol: number } | null; };
 export type Sticker = { file: string; url: string };
@@ -340,6 +341,17 @@ export const api = {
   retryJob: (id: number, options: JobOptions) => req<Job>(`/api/jobs/${id}/retry`, { method: "POST", body: JSON.stringify(options) }),
   deleteJob: (id: number) => req<{ ok: boolean }>(`/api/jobs/${id}`, { method: "DELETE" }),
   music: () => req<MusicTrack[]>("/api/music"),
+  saveEraseMask: async (png: Blob) => {
+    const r = await fetch("/api/montage/mask", { method: "POST", headers: { "Content-Type": "image/png" }, body: png });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((j as { error?: string }).error ?? `Erreur ${r.status}`);
+    return j as { file: string };
+  },
+  erasePreview: async (frame: Blob, mask: string) => {
+    const r = await fetch(`/api/montage/erase-preview?mask=${encodeURIComponent(mask)}`, { method: "POST", headers: { "Content-Type": "image/jpeg" }, body: frame });
+    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `Erreur ${r.status}`);
+    return r.blob();
+  },
   moveToChannel: (kind: "music" | "capture" | "project" | "montage", id: string, channel: string) => req<{ ok: boolean }>("/api/scope/move", { method: "POST", body: JSON.stringify({ kind, id, channel }) }),
   soundBegin: (name: string, rate: number, channels: number) => req<{ id: string }>("/api/sounds/live", { method: "POST", body: JSON.stringify({ name, rate, channels }) }),
   soundChunk: async (id: string, chunk: ArrayBuffer) => {

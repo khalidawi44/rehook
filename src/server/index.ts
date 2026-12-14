@@ -29,7 +29,7 @@ import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
 import { ensureSourceFile, lastSourceError } from "./recreate/analyze.js";
-import { MUSIC_DIR, CLIP_EFFECTS, allMusicFiles, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
+import { MUSIC_DIR, CLIP_EFFECTS, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -464,6 +464,23 @@ app.delete("/api/captures/:id", (req, res) => res.json({ ok: deleteCapture(Strin
 // ---- Montage -----------------------------------------------------------------
 
 app.get("/api/montage/sources", asyncRoute(async (_req, res) => void res.json(await montageSources())));
+// Gomme : le masque peint sur l'aperçu, puis un aperçu du résultat sur l'image courante.
+app.post("/api/montage/mask", express.raw({ type: () => true, limit: "20mb" }), (req, res) => {
+  const body = req.body as Buffer;
+  if (!Buffer.isBuffer(body) || body.length < 50 || body.subarray(1, 4).toString() !== "PNG") return void res.status(400).json({ error: "Masque illisible" });
+  res.json({ file: saveEraseMask(body) });
+});
+app.post(
+  "/api/montage/erase-preview",
+  express.raw({ type: () => true, limit: "30mb" }),
+  asyncRoute(async (req, res) => {
+    const body = req.body as Buffer;
+    if (!Buffer.isBuffer(body) || !body.length) return void res.status(400).json({ error: "Image manquante" });
+    const out = await erasePreview(body, String(req.query.mask ?? ""));
+    if (!out) return void res.status(404).json({ error: "Masque introuvable" });
+    res.type("image/jpeg").send(out);
+  }),
+);
 app.get("/api/montage", (_req, res) => res.json(inActiveChannel("montage", listMontages(), (m) => m.id)));
 app.get("/api/montage/:id", (req, res) => {
   const j = getMontage(String(req.params.id));
@@ -514,6 +531,7 @@ const ClipSchema = z.object({
     .optional(),
   chroma: z.object({ color: z.string().max(9), similarity: z.number().min(0.01).max(1), blend: z.number().min(0).max(1), bgColor: z.string().max(9).optional(), background: ClipSourceSchema.nullable().optional() }).nullable().optional(),
   mask: z.enum(["none", "circle", "rounded", "heart", "star", "diamond"]).optional(),
+  erase: z.string().regex(/^m-[a-z0-9]{6,24}\.png$/).nullable().optional(),
 });
 const OverlaySchema = z.object({
   id: z.string().max(40),
