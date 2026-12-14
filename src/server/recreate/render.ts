@@ -8,7 +8,7 @@ import type { RehookProps } from "../../video/types.js";
 
 let serveUrlPromise: Promise<string> | null = null;
 
-function getBundle(log: (l: string) => void): Promise<string> {
+export function getBundle(log: (l: string) => void): Promise<string> {
   if (!serveUrlPromise) {
     log("rendu : préparation du bundle Remotion (une fois par démarrage)");
     serveUrlPromise = bundle({ entryPoint: VIDEO_ENTRY, publicDir: PUBLIC_DIR }).catch((e) => {

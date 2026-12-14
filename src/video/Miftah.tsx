@@ -1,0 +1,242 @@
+// Composition « Miftah » : couverture en première image, narration sur clips (NASA, domaine public),
+// verset récité d'un seul tenant avec mot à mot surligné, puis question, hadith, épisode suivant et site.
+import React, { useEffect, useState } from "react";
+import {
+  AbsoluteFill,
+  Audio,
+  Img,
+  Loop,
+  OffthreadVideo,
+  Sequence,
+  continueRender,
+  delayRender,
+  interpolate,
+  staticFile,
+  useCurrentFrame,
+} from "remotion";
+import { M_FPS, segmentStarts, type MiftahProps, type MiftahSegment, type MiftahVisual } from "./miftahTypes";
+import { MIFTAH_LOGO } from "./miftahLogo";
+
+const AR = "MiftahAr";
+const FR = "MiftahFr";
+const LOGO = "data:image/svg+xml;utf8," + encodeURIComponent(MIFTAH_LOGO);
+
+function useFonts() {
+  const [h] = useState(() => delayRender("Polices Miftah"));
+  useEffect(() => {
+    const faces = [
+      new FontFace(AR, `url(${staticFile("fonts/miftah/Amiri-400-arabic.woff2")})`, { weight: "400" }),
+      new FontFace(AR, `url(${staticFile("fonts/miftah/Amiri-700-arabic.woff2")})`, { weight: "700" }),
+      new FontFace(FR, `url(${staticFile("fonts/miftah/ReadexPro-400-latin.woff2")})`, { weight: "400" }),
+      new FontFace(FR, `url(${staticFile("fonts/miftah/ReadexPro-700-latin.woff2")})`, { weight: "700" }),
+      new FontFace(FR, `url(${staticFile("fonts/miftah/ReadexPro-400-latin-ext.woff2")})`, { weight: "400" }),
+      new FontFace(FR, `url(${staticFile("fonts/miftah/ReadexPro-700-latin-ext.woff2")})`, { weight: "700" }),
+    ];
+    Promise.all(faces.map((f) => f.load().then((x) => document.fonts.add(x)).catch(() => null))).then(() => continueRender(h));
+  }, [h]);
+}
+
+const Visual: React.FC<{ v: MiftahVisual; durationF: number; palette: string[]; dim?: number }> = ({ v, durationF, palette, dim = 0.35 }) => {
+  const f = useCurrentFrame();
+  const zoom = interpolate(f, [0, Math.max(1, durationF)], [1.04, 1.12]);
+  let media: React.ReactNode = null;
+  if (v.video) {
+    const clipF = Math.max(1, Math.round((v.videoDurationS ?? durationF / M_FPS) * M_FPS));
+    const start = Math.round((v.videoStartS ?? 0) * M_FPS);
+    media = (
+      <Loop durationInFrames={Math.max(1, clipF - start)}>
+        <OffthreadVideo src={staticFile(v.video)} muted startFrom={start} style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${zoom})` }} />
+      </Loop>
+    );
+  } else if (v.image) {
+    media = <Img src={staticFile(v.image)} style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${zoom})` }} />;
+  }
+  return (
+    <AbsoluteFill style={{ background: `radial-gradient(70% 50% at 50% 35%, ${palette[2]}55, transparent 70%), linear-gradient(180deg, ${palette[0]}, #020309)` }}>
+      {media}
+      <AbsoluteFill style={{ background: `linear-gradient(180deg, rgba(0,0,0,${dim}) 0%, rgba(0,0,0,${dim * 0.4}) 35%, rgba(0,0,0,${dim * 0.6}) 60%, rgba(0,0,0,${Math.min(0.9, dim + 0.45)}) 100%)` }} />
+    </AbsoluteFill>
+  );
+};
+
+const fadeIn = (f: number, a = 0, b = 10) => interpolate(f, [a, b], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+
+const Brand: React.FC<{ site: string }> = ({ site }) => (
+  <div style={{ position: "absolute", top: 70, left: 0, right: 0, display: "flex", justifyContent: "center", alignItems: "center", gap: 18, opacity: 0.92 }}>
+    <img src={LOGO} style={{ width: 64, height: 64 }} />
+    <div style={{ fontFamily: FR, fontWeight: 700, fontSize: 40, color: "#f4dc8f", letterSpacing: 1 }}>
+      Miftâh <span style={{ fontFamily: AR, fontWeight: 400 }}>مفتاح</span>
+    </div>
+  </div>
+);
+
+const Cover: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, s, df }) => (
+  <AbsoluteFill>
+    <Visual v={s.visual} durationF={df} palette={p.palette} dim={0.5} />
+    <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", padding: 80, textAlign: "center" }}>
+      <img src={LOGO} style={{ width: 230, height: 230, marginBottom: 40, filter: "drop-shadow(0 8px 30px rgba(0,0,0,.6))" }} />
+      <div style={{ fontFamily: FR, fontWeight: 700, fontSize: 46, color: p.palette[1], letterSpacing: 6, textTransform: "uppercase" }}>{p.series}</div>
+      <div style={{ fontFamily: FR, fontWeight: 400, fontSize: 40, color: "#e8ecfb", marginTop: 14 }}>Épisode {p.episode}</div>
+      <div style={{ fontFamily: FR, fontWeight: 700, fontSize: 118, lineHeight: 1.05, color: "#fff", marginTop: 40, textShadow: "0 6px 40px rgba(0,0,0,.7)" }}>{p.title}</div>
+      {p.subtitle ? <div style={{ fontFamily: FR, fontSize: 48, color: "#f4dc8f", marginTop: 34, lineHeight: 1.25 }}>{p.subtitle}</div> : null}
+    </AbsoluteFill>
+  </AbsoluteFill>
+);
+
+const Karaoke: React.FC<{ s: MiftahSegment; gold: string }> = ({ s, gold }) => {
+  const f = useCurrentFrame();
+  const t = f / M_FPS;
+  if (!s.words.length) return null;
+  // lignes de 4 à 6 mots, on affiche la ligne en cours
+  const lines: { w: typeof s.words }[] = [];
+  let cur: typeof s.words = [];
+  for (const w of s.words) {
+    cur.push(w);
+    if (cur.length >= 5 || /[.,;:!?]$/.test(w.text)) {
+      lines.push({ w: cur });
+      cur = [];
+    }
+  }
+  if (cur.length) lines.push({ w: cur });
+  const line = lines.find((l) => t < l.w[l.w.length - 1].end + 0.15) ?? lines[lines.length - 1];
+  return (
+    <div style={{ position: "absolute", bottom: 330, left: 60, right: 60, textAlign: "center", fontFamily: FR, fontWeight: 700, fontSize: 66, lineHeight: 1.25, textShadow: "0 4px 20px rgba(0,0,0,.9)" }}>
+      {line.w.map((w, i) => (
+        <span key={i} style={{ color: t >= w.start ? gold : "#ffffff", marginRight: 16, display: "inline-block" }}>
+          {w.text}
+        </span>
+      ))}
+    </div>
+  );
+};
+
+const Scene: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, s, df }) => {
+  const f = useCurrentFrame();
+  return (
+    <AbsoluteFill>
+      <Visual v={s.visual} durationF={df} palette={p.palette} />
+      <Brand site={p.site} />
+      {s.onScreen ? (
+        <div style={{ position: "absolute", top: 210, left: 70, right: 70, textAlign: "center", fontFamily: FR, fontWeight: 700, fontSize: 78, color: "#fff", lineHeight: 1.1, opacity: fadeIn(f), textShadow: "0 6px 30px rgba(0,0,0,.8)" }}>
+          {s.onScreen}
+        </div>
+      ) : null}
+      <Karaoke s={s} gold={p.palette[1]} />
+    </AbsoluteFill>
+  );
+};
+
+const Verse: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, s, df }) => {
+  const f = useCurrentFrame();
+  const t = f / M_FPS;
+  const words = s.verseWords ?? [];
+  const tr = s.translation ?? [];
+  const curTr = tr.find((x) => t >= x.start && t < x.end) ?? tr[tr.length - 1];
+  const verse = curTr?.verse ?? (words[0]?.verse ?? 0);
+  const vw = words.filter((w) => w.verse === verse);
+  // le verset en cours, découpé en lignes de 5 mots maximum
+  const idx = vw.findIndex((w) => t >= w.start && t < w.end + 0.05);
+  const cur = idx >= 0 ? vw[idx] : null;
+  const lines: (typeof vw)[] = [];
+  for (let i = 0; i < vw.length; i += 5) lines.push(vw.slice(i, i + 5));
+  return (
+    <AbsoluteFill>
+      <Visual v={s.visual} durationF={df} palette={p.palette} dim={0.62} />
+      <Brand site={p.site} />
+      <div style={{ position: "absolute", top: 220, left: 0, right: 0, textAlign: "center", fontFamily: FR, fontSize: 40, color: p.palette[1], letterSpacing: 2 }}>
+        {s.ref}
+        {s.reciter ? <div style={{ fontSize: 32, color: "#cfd6f5", marginTop: 8 }}>Récitation : {s.reciter}</div> : null}
+      </div>
+      <div style={{ position: "absolute", top: 470, left: 50, right: 50, direction: "rtl", textAlign: "center", fontFamily: AR, fontSize: 92, lineHeight: 1.75, color: "#fff", textShadow: "0 4px 24px rgba(0,0,0,.8)" }}>
+        {lines.map((l, k) => (
+          <div key={k}>
+            {l.map((w, i) => (
+              <span key={i} style={{ color: w === cur ? p.palette[1] : t >= w.end ? "#ffffff" : "rgba(255,255,255,.55)", margin: "0 12px" }}>
+                {w.ar}
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+      {cur ? (
+        <div style={{ position: "absolute", top: 1180, left: 0, right: 0, textAlign: "center", fontFamily: FR, fontWeight: 700, fontSize: 56, color: p.palette[1] }}>{cur.fr}</div>
+      ) : null}
+      {curTr ? (
+        <div style={{ position: "absolute", bottom: 250, left: 80, right: 80, textAlign: "center", fontFamily: FR, fontSize: 48, lineHeight: 1.35, color: "#f2f4fb", textShadow: "0 4px 20px rgba(0,0,0,.9)" }}>
+          {curTr.text}
+          <div style={{ fontSize: 28, color: "#aab3d6", marginTop: 14 }}>Traduction : Rachid Maach</div>
+        </div>
+      ) : null}
+    </AbsoluteFill>
+  );
+};
+
+const Card: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, s, df }) => {
+  const f = useCurrentFrame();
+  const big = s.kind === "site";
+  return (
+    <AbsoluteFill>
+      <Visual v={s.visual} durationF={df} palette={p.palette} dim={0.66} />
+      {big ? null : <Brand site={p.site} />}
+      <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", padding: 90, textAlign: "center", opacity: fadeIn(f, 0, 12) }}>
+        {big ? (
+          <>
+            <img src={LOGO} style={{ width: 300, height: 300, marginBottom: 40 }} />
+            <div style={{ fontFamily: FR, fontWeight: 700, fontSize: 104, color: "#fff" }}>{p.site}</div>
+            <div style={{ fontFamily: FR, fontSize: 48, color: p.palette[1], marginTop: 26 }}>{s.text}</div>
+          </>
+        ) : (
+          <>
+            {s.kind === "hadith" ? <div style={{ fontFamily: FR, fontSize: 40, color: p.palette[1], letterSpacing: 3, marginBottom: 30 }}>LE PROPHÈTE <span style={{ fontFamily: AR }}>ﷺ</span> A DIT</div> : null}
+            {s.kind === "next" ? <div style={{ fontFamily: FR, fontSize: 40, color: p.palette[1], letterSpacing: 3, marginBottom: 30 }}>PROCHAIN ÉPISODE</div> : null}
+            <div style={{ fontFamily: FR, fontWeight: 700, fontSize: s.kind === "question" ? 84 : 70, lineHeight: 1.2, color: "#fff", textShadow: "0 6px 30px rgba(0,0,0,.8)" }}>{s.onScreen || s.text}</div>
+            {s.ref ? <div style={{ fontFamily: FR, fontSize: 38, color: "#cfd6f5", marginTop: 30 }}>{s.ref}</div> : null}
+            {s.kind === "question" ? <div style={{ fontFamily: FR, fontSize: 44, color: p.palette[1], marginTop: 46 }}>Ta réponse en commentaire</div> : null}
+          </>
+        )}
+      </AbsoluteFill>
+    </AbsoluteFill>
+  );
+};
+
+export const Miftah: React.FC<MiftahProps> = (p) => {
+  useFonts();
+  const starts = segmentStarts(p);
+  return (
+    <AbsoluteFill style={{ background: p.palette[0] }}>
+      {p.segments.map((s, i) => {
+        const from = Math.round(starts[i] * M_FPS);
+        const df = Math.max(1, Math.round(s.durationS * M_FPS));
+        const Body = s.kind === "cover" ? Cover : s.kind === "scene" ? Scene : s.kind === "verse" ? Verse : Card;
+        return (
+          <Sequence key={i} from={from} durationInFrames={df} name={`${i + 1}. ${s.kind}`}>
+            <Body p={p} s={s} df={df} />
+            {s.audio ? <Audio src={staticFile(s.audio)} /> : null}
+            {(s.audioParts ?? []).map((a, k) => (
+              <Sequence key={k} from={Math.round(a.startS * M_FPS)}>
+                <Audio src={staticFile(a.file)} />
+              </Sequence>
+            ))}
+          </Sequence>
+        );
+      })}
+      {p.sounds.map((x, i) => {
+        const from = Math.round(x.startS * M_FPS);
+        const dur = x.durationS ? Math.max(1, Math.round(x.durationS * M_FPS)) : undefined;
+        const fade = Math.max(1, Math.round((x.fadeS ?? 0.6) * M_FPS));
+        return (
+          <Sequence key={"s" + i} from={from} durationInFrames={dur}>
+            <Audio
+              src={staticFile(x.file)}
+              volume={(f) => {
+                const a = interpolate(f, [0, fade], [0, x.volume], { extrapolateRight: "clamp" });
+                if (!dur) return a;
+                return Math.min(a, interpolate(f, [dur - fade, dur], [x.volume, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }));
+              }}
+            />
+          </Sequence>
+        );
+      })}
+    </AbsoluteFill>
+  );
+};

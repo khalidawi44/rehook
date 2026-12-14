@@ -3,6 +3,7 @@
 // sans rendu en cours, le serveur s'arrête. Un rechargement de page ne compte pas.
 import { capturesBusy } from "./captures.js";
 import { soundsBusy } from "./sounds.js";
+import { miftahBusy } from "./miftah/index.js";
 import type express from "express";
 import { db } from "./db.js";
 import { listMontages } from "./montage.js";
@@ -21,7 +22,7 @@ export function autoExitEnabled() {
 
 export function busy(): boolean {
   const running = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'running'").get() as { n: number }).n;
-  return running > 0 || capturesBusy() || soundsBusy() || listMontages().some((m) => m.status === "running") || runState.running;
+  return running > 0 || capturesBusy() || soundsBusy() || listMontages().some((m) => m.status === "running") || runState.running || miftahBusy();
 }
 
 export function installLifecycle(app: express.Express) {

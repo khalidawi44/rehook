@@ -9,6 +9,7 @@ import { IdeasPanel } from "./components/IdeasPanel";
 import { FeedPanel } from "./components/FeedPanel";
 import { ChannelSwitcher } from "./components/ChannelSwitcher";
 import { StudioPanel } from "./components/StudioPanel";
+import { MiftahPanel } from "./components/MiftahPanel";
 import { HomePanel } from "./components/HomePanel";
 import { IS_STATIC } from "./staticApi";
 import { PlanningPanel } from "./components/PlanningPanel";
@@ -20,7 +21,7 @@ import { AccountsPanel } from "./components/AccountsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { ImportModal } from "./components/ImportModal";
 
-type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio" | "home" | "imports";
+type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio" | "home" | "imports" | "miftah";
 
 const PERIODS = [
   { k: "24h", l: "24 h" },
@@ -368,6 +369,9 @@ export const App: React.FC = () => {
           <TabBtn hidden={IS_STATIC} active={tab === "imports"} onClick={() => setTab("imports")}>
             📥 Mes imports
           </TabBtn>
+          <TabBtn hidden={IS_STATIC} active={tab === "miftah"} onClick={() => setTab("miftah")}>
+            🌙 Miftâh
+          </TabBtn>
           <TabBtn active={tab === "studio"} onClick={() => setTab("studio")}>
             🎙️ Studio
           </TabBtn>
@@ -529,6 +533,7 @@ export const App: React.FC = () => {
         {tab === "jobs" ? <JobsPanel jobs={jobs} reload={loadJobs} notify={notify} /> : null}
         {tab === "recorder" ? <RecorderPanel notify={notify} /> : null}
         {tab === "studio" ? <StudioPanel notify={notify} /> : null}
+        {tab === "miftah" ? <MiftahPanel notify={notify} /> : null}
         {tab === "imports" ? <ImportsPanel notify={notify} onChanged={loadStats} onOpenVideo={(id) => api.video(id).then((v) => setDetail(v)).catch((e: Error) => notify(e.message))} /> : null}
         {tab === "home" ? (
           <HomePanel
@@ -590,6 +595,7 @@ export const App: React.FC = () => {
                   ["saved", "💾", "Enregistrées"],
                   ["accounts", "📇", "Comptes"],
                   ["alerts", "🚨", "Alertes"],
+                  ["miftah", "🌙", "Studio Miftâh"],
                   ["studio", "🎙️", "Studio son et écran"],
                   ["recorder", "🎥", "Enregistreur"],
                   ["planning", "📅", "Planning"],

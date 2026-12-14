@@ -141,6 +141,10 @@ Onglet ✂️ Montage : un chutier (vidéos relevées, enregistrements et fichie
 
 Onglet 🎥 Enregistreur : choisir un écran, une fenêtre ou un onglet, puis régler la zone de capture (déplacer, redimensionner par le coin, ou tracer ; forme 9:16, carrée, 16:9 ou libre) et la taille de sortie (1080x1920, 1080x1080, 1920x1080, 720x1280 ou toute taille). Son du système si le navigateur le fournit, micro en option, 24 à 60 images par seconde. À l'arrêt : aperçu, téléchargement WebM, ou « Garder dans Rehook » qui convertit en MP4 H.264 (ffmpeg embarqué) dans `data/public/captures/`. Un enregistrement gardé se choisit ensuite comme fond des scènes sans clip dans la fenêtre « Recréer » (il défile d'une scène à l'autre). Chrome ou Edge conseillés.
 
+## Studio Miftâh
+
+Onglet 🌙 Miftâh : un épisode complet pour la chaîne Miftâh (miftahcoran.fr) aux règles de la chaîne, sans musique. On remplit la série, le titre, le verset (sourate, versets, récitateur), les scènes (texte lu, titre à l'écran, image NASA choisie parmi les vignettes ou trouvée seule), la question et l'épisode suivant, puis « Créer la vidéo ». Voix « grand-père » à écouter avant. Avec `ANTHROPIC_API_KEY`, un brouillon du texte (à vérifier) et un contrôle visuel « aucun être vivant » des images. Sortie : `data/renders/miftah-*.mp4`, la couverture en PNG, la description, et une copie rangée dans `MIFTAH_DIR` (par défaut `E:\pro\10_Miftah` s'il existe).
+
 ## Arborescence
 
 ```

@@ -1,0 +1,718 @@
+// Studio Miftâh : fabrique un épisode complet aux règles de la chaîne Miftâh.
+// Couverture en première image, voix « grand-père » unique, clips NASA sans être vivant,
+// aucune musique (bruitages graves et nappe grave sans paroles), verset récité d'un seul tenant
+// avec le mot à mot surligné (données de miftahcoran.fr), question, hadith, épisode suivant, site.
+import fs from "node:fs";
+import path from "node:path";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
+import type { Express } from "express";
+import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { z } from "zod";
+import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
+import { DATA_DIR, PUBLIC_DIR, RENDERS_DIR } from "../paths.js";
+import { FFMPEG, ffmpeg, mediaDuration } from "../media.js";
+import { getBundle } from "../recreate/render.js";
+import { M_GAP, type MiftahProps, type MiftahSegment, type MiftahSound, type MiftahVisual } from "../../video/miftahTypes.js";
+import type { Word } from "../../video/types.js";
+
+const execFileP = promisify(execFile);
+const SITE = (process.env.MIFTAH_SITE || "https://miftahcoran.fr").replace(/\/$/, "");
+const PUB_REL = "miftah";
+const PUB = path.join(PUBLIC_DIR, PUB_REL);
+const STATE = path.join(DATA_DIR, "miftah");
+const CACHE = path.join(STATE, "cache");
+const JOBS_FILE = path.join(STATE, "jobs.json");
+// Dossier Miftâh du PC : MIFTAH_DIR dans .env, sinon E:\pro\10_Miftah s'il existe.
+const MIFTAH_DIR = process.env.MIFTAH_DIR || (process.platform === "win32" && fs.existsSync("E:\\pro\\10_Miftah") ? "E:\\pro\\10_Miftah" : "");
+
+export const HADITH = {
+  text: "Celui qui indique un bien a la même récompense que celui qui le fait.",
+  ref: "Rapporté par Muslim (1893)",
+  spoken: "Partage cette vidéo. Le Prophète, paix et bénédiction sur lui, a dit : celui qui indique un bien a la même récompense que celui qui le fait.",
+};
+export const RECITERS: Record<string, string> = {
+  Hani_Rifai_192kbps: "Hani Ar-Rifai",
+  Alafasy_128kbps: "Mishary Al-Afasy",
+  "Abdurrahmaan_As-Sudais_192kbps": "Abdurrahman As-Sudais",
+  Husary_64kbps: "Mahmoud Al-Husary",
+  Minshawy_Murattal_128kbps: "Al-Minshawi",
+  "Abu_Bakr_Ash-Shaatree_128kbps": "Abu Bakr Ash-Shatri",
+  "Saood_ash-Shuraym_128kbps": "Saoud Ash-Shuraym",
+  Abdul_Basit_Murattal_64kbps: "Abdul Basit",
+};
+export const VOICES = {
+  "grand-pere": "Grand-père (Yves, grave et lent)",
+  "grand-pere-doux": "Grand-père doux (Yves, moins grave)",
+  tom: "Tom grand-père (Piper, si installé)",
+} as const;
+export type MiftahVoice = keyof typeof VOICES;
+
+// Mots qui signalent un être vivant à l'écran (personnes, animaux) : clip écarté d'office.
+const LIVING = /\b(astronaut|astronauts|crew|people|person|man|woman|men|women|child|children|kid|interview|briefing|conference|press|speaks|speaker|talks|scientist|engineer|engineers|team|employee|students|student|portrait|face|hands?|animal|animals|bird|birds|fish|dog|cat|monkey|mouse|mice|insect|plant workers|spacewalk|eva|meeting|ceremony|award|visit|visitors|tour|presentation|lecture|launch party|crowd|public|family|director|administrator|says|explains|mules?|horses?|cows?|sheep|camels?|goats?|whales?|dolphins?|turtles?|penguins?|bears?|wildlife|this week|news|host|anchor|reporter|b-roll: (?:pack|team|crew)|pilot|pilots|researchers?|volunteers?|selfie)\b/i;
+
+export const SceneIn = z.object({
+  text: z.string().min(1),
+  onScreen: z.string().optional().default(""),
+  query: z.string().optional().default(""),
+  clip: z.object({ url: z.string().url(), kind: z.enum(["video", "image"]), title: z.string().optional() }).nullable().optional(),
+});
+export const MiftahRequest = z.object({
+  series: z.string().default("Science et Coran"),
+  episode: z.number().int().min(1).default(1),
+  title: z.string().min(1),
+  subtitle: z.string().default(""),
+  voice: z.enum(["grand-pere", "grand-pere-doux", "tom"]).default("grand-pere"),
+  sourate: z.number().int().min(1).max(114),
+  from: z.number().int().min(1),
+  to: z.number().int().min(1),
+  reciter: z.string().default("Hani_Rifai_192kbps"),
+  verseIntro: z.string().default(""),
+  verseQuery: z.string().default(""),
+  scenes: z.array(SceneIn).min(1).max(20),
+  question: z.string().min(1),
+  next: z.string().default(""),
+  palette: z.tuple([z.string(), z.string(), z.string()]).default(["#0b1030", "#e8c766", "#3b46c4"]),
+});
+export type MiftahReq = z.infer<typeof MiftahRequest>;
+
+export type MiftahJob = {
+  id: number;
+  createdAt: number;
+  status: "attente" | "en cours" | "terminé" | "erreur";
+  step: string;
+  progress: number;
+  log: string[];
+  request: MiftahReq;
+  video?: string; // nom de fichier dans data/renders
+  cover?: string;
+  description?: string;
+  exportedTo?: string;
+  error?: string;
+  credits?: string[];
+};
+
+let jobs: MiftahJob[] = [];
+try {
+  jobs = JSON.parse(fs.readFileSync(JOBS_FILE, "utf8")) as MiftahJob[];
+  for (const j of jobs) if (j.status === "en cours" || j.status === "attente") Object.assign(j, { status: "erreur", error: "Rehook a été arrêté pendant le rendu" });
+} catch {
+  jobs = [];
+}
+const saveJobs = () => {
+  fs.mkdirSync(STATE, { recursive: true });
+  fs.writeFileSync(JOBS_FILE, JSON.stringify(jobs.slice(0, 60), null, 1));
+};
+export const miftahBusy = () => jobs.some((j) => j.status === "en cours");
+
+// ---------- utilitaires ----------
+const pad3 = (n: number) => String(n).padStart(3, "0");
+const slug = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "video";
+
+async function getJson<T>(url: string, cacheName?: string): Promise<T> {
+  const cf = cacheName ? path.join(CACHE, cacheName) : null;
+  if (cf && fs.existsSync(cf)) return JSON.parse(fs.readFileSync(cf, "utf8")) as T;
+  const r = await fetch(url, { headers: { "User-Agent": "Rehook-Miftah" } });
+  if (!r.ok) throw new Error(`${url} : ${r.status}`);
+  const txt = await r.text();
+  if (cf) {
+    fs.mkdirSync(path.dirname(cf), { recursive: true });
+    fs.writeFileSync(cf, txt);
+  }
+  return JSON.parse(txt) as T;
+}
+async function download(url: string, dest: string, maxMb = 120): Promise<void> {
+  if (fs.existsSync(dest) && fs.statSync(dest).size > 0) return;
+  const r = await fetch(url.replace(/^http:/, "https:").replace(/ /g, "%20"), { headers: { "User-Agent": "Rehook-Miftah" } });
+  if (!r.ok) throw new Error(`téléchargement ${r.status} : ${url}`);
+  const len = Number(r.headers.get("content-length") || 0);
+  if (len > maxMb * 1024 * 1024) throw new Error(`fichier trop lourd (${Math.round(len / 1048576)} Mo)`);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest + ".part", Buffer.from(await r.arrayBuffer()));
+  fs.renameSync(dest + ".part", dest);
+}
+
+let rubber: boolean | null = null;
+async function hasRubberband(): Promise<boolean> {
+  if (rubber !== null) return rubber;
+  try {
+    const { stdout } = await execFileP(FFMPEG, ["-hide_banner", "-filters"], { maxBuffer: 4 * 1024 * 1024 });
+    rubber = /\brubberband\b/.test(stdout);
+  } catch {
+    rubber = false;
+  }
+  return rubber;
+}
+
+// ---------- voix « grand-père » ----------
+/** Chaîne de traitement : plus grave sans voix de dessin animé, plus chaude, un léger écho de pièce. */
+async function grandpaFilter(pitch: number): Promise<string> {
+  const shift = (await hasRubberband())
+    ? `rubberband=pitch=${pitch}:formant=preserved`
+    : `aresample=44100,asetrate=${Math.round(44100 * pitch)},aresample=44100,atempo=${(1 / pitch).toFixed(4)}`;
+  return `${shift},equalizer=f=140:t=q:w=1:g=3,equalizer=f=3500:t=q:w=1.5:g=-2,lowpass=f=9000,aecho=0.8:0.5:38:0.12,loudnorm=I=-16:TP=-1.5`;
+}
+
+function spread(text: string, durationS: number, lead = 0.12): Word[] {
+  const ws = text.split(/\s+/).filter(Boolean);
+  const usable = Math.max(0.5, durationS - lead - 0.2);
+  const wt = ws.map((w) => Math.max(2, w.replace(/[^\p{L}\p{N}]/gu, "").length + 1));
+  const tot = wt.reduce((a, b) => a + b, 0) || 1;
+  let t = lead;
+  return ws.map((w, i) => {
+    const d = (wt[i] / tot) * usable;
+    const o = { text: w, start: t, end: t + d };
+    t += d;
+    return o;
+  });
+}
+
+/** Lit « Miftah » à la française, sans accent circonflexe qui gêne certaines voix. */
+const spoken = (t: string) => t.replace(/Miftâh/g, "Miftah").replace(/miftahcoran\.fr/gi, "miftah coran point f r").replace(/ﷺ/g, ", paix et bénédiction sur lui,");
+
+export async function speak(text: string, voice: MiftahVoice, dir: string, name: string): Promise<{ file: string; durationS: number; words: Word[] }> {
+  fs.mkdirSync(dir, { recursive: true });
+  const raw = path.join(dir, name + "-brut");
+  const out = path.join(dir, name + ".mp3");
+  let words: Word[] = [];
+  if (voice === "tom" && process.env.PIPER_MODEL) {
+    await new Promise<void>((res, rej) => {
+      const p = spawn(process.env.PIPER_BIN || "piper", ["--model", process.env.PIPER_MODEL!, "--length_scale", "1.3", "--sentence_silence", "0.45", "--output_file", raw + ".wav"]);
+      let err = "";
+      p.stderr.on("data", (d) => (err += d));
+      p.on("error", rej);
+      p.on("close", (c) => (c === 0 ? res() : rej(new Error("piper : " + err.slice(-300)))));
+      p.stdin.end(spoken(text));
+    });
+    await ffmpeg(["-i", raw + ".wav", "-af", await grandpaFilter(0.9), "-ar", "44100", "-b:a", "160k", out]);
+    fs.rmSync(raw + ".wav", { force: true });
+  } else {
+    const { MsEdgeTTS, OUTPUT_FORMAT } = await import("msedge-tts");
+    const tts = new MsEdgeTTS();
+    await tts.setMetadata(process.env.MIFTAH_EDGE_VOICE || "fr-FR-YvesNeural", OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3, { wordBoundaryEnabled: true });
+    const tmp = raw + "-dir";
+    fs.mkdirSync(tmp, { recursive: true });
+    const safe = spoken(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const doux = voice === "grand-pere-doux";
+    const r = await tts.toFile(tmp, safe, { rate: doux ? "-15%" : "-20%", pitch: doux ? "-5Hz" : "-10Hz" });
+    tts.close();
+    try {
+      const meta = JSON.parse(fs.readFileSync(r.metadataFilePath!, "utf8")) as unknown;
+      const walk = (x: unknown): void => {
+        if (Array.isArray(x)) return x.forEach(walk);
+        if (x && typeof x === "object") {
+          const o = x as { Type?: string; Data?: { Offset?: number; Duration?: number; text?: { Text?: string } } };
+          if (o.Type === "WordBoundary" && o.Data?.text?.Text) {
+            const s = (o.Data.Offset ?? 0) / 1e7;
+            words.push({ text: o.Data.text.Text, start: s, end: s + (o.Data.Duration ?? 0) / 1e7 });
+          } else Object.values(o).forEach(walk);
+        }
+      };
+      walk(meta);
+    } catch {
+      words = [];
+    }
+    await ffmpeg(["-i", r.audioFilePath, "-af", await grandpaFilter(doux ? 0.95 : 0.9), "-ar", "44100", "-b:a", "160k", out]);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  const d = (await mediaDuration(out)) ?? 3;
+  // Les mots affichés reprennent l'écriture du texte (Miftâh, ponctuation), pas celle envoyée à la voix.
+  const shown = text.split(/\s+/).filter(Boolean);
+  if (words.length && words.length === shown.length) words = words.map((w, i) => ({ ...w, text: shown[i] }));
+  else words = spread(text, d);
+  return { file: out, durationS: d, words };
+}
+
+// ---------- contrôle « aucun être vivant » sur les images du clip (si la clé Anthropic est là) ----------
+async function frameShots(file: string, dir: string, name: string): Promise<string[]> {
+  const d = (await mediaDuration(file)) ?? 6;
+  const out: string[] = [];
+  for (const [k, r] of [0.15, 0.5, 0.85].entries()) {
+    const f = path.join(dir, `${name}-ctrl-${k}.jpg`);
+    await ffmpeg(["-ss", String((d * r).toFixed(2)), "-i", file, "-frames:v", "1", "-vf", "scale=360:-2", "-q:v", "5", f]);
+    if (fs.existsSync(f)) out.push(f);
+  }
+  return out;
+}
+
+/** true si une personne, un animal ou une partie du corps est visible. null si le contrôle n'est pas possible. */
+async function hasLiving(images: string[]): Promise<boolean | null> {
+  if (!process.env.ANTHROPIC_API_KEY || !images.length) return null;
+  try {
+    const workspace = process.env.ANTHROPIC_WORKSPACE_ID;
+    const client = new Anthropic(workspace ? { defaultHeaders: { "anthropic-workspace-id": workspace } } : {});
+    const r = await client.messages.create({
+      model: process.env.MIFTAH_VISION_MODEL || "claude-haiku-5-5",
+      max_tokens: 10,
+      messages: [
+        {
+          role: "user",
+          content: [
+            ...images.map((f) => ({ type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: fs.readFileSync(f).toString("base64") } })),
+            { type: "text" as const, text: "Sur une de ces images, voit-on un être humain, un animal, un visage, une main ou une silhouette (même petite, même dessinée) ? Réponds seulement OUI ou NON." },
+          ],
+        },
+      ],
+    });
+    const t = r.content.map((c) => (c.type === "text" ? c.text : "")).join("").toUpperCase();
+    return t.includes("OUI");
+  } catch {
+    return null;
+  }
+}
+
+// ---------- images NASA (domaine public, sans clé) ----------
+export type NasaHit = { id: string; title: string; kind: "video" | "image"; thumb: string | null; url: string; living: boolean };
+
+export async function nasaSearch(q: string, kind: "video" | "image" = "video"): Promise<NasaHit[]> {
+  if (!q.trim()) return [];
+  const data = await getJson<{ collection: { items: { href: string; data: { nasa_id: string; title: string; description?: string; keywords?: string[] }[]; links?: { href: string; rel: string }[] }[] } }>(
+    `https://images-api.nasa.gov/search?q=${encodeURIComponent(q)}&media_type=${kind}&page_size=40`,
+  );
+  return data.collection.items.slice(0, 40).map((it) => {
+    const d = it.data[0];
+    const txt = `${d.title} ${d.description ?? ""} ${(d.keywords ?? []).join(" ")}`;
+    return {
+      id: d.nasa_id,
+      title: d.title,
+      kind,
+      thumb: it.links?.find((l) => l.rel === "preview")?.href ?? null,
+      url: it.href,
+      living: LIVING.test(txt),
+    };
+  });
+}
+
+/** Résout la collection NASA vers un fichier jouable de taille raisonnable. */
+async function nasaAsset(collectionUrl: string, kind: "video" | "image"): Promise<string> {
+  const list = await getJson<string[]>(collectionUrl.replace(/ /g, "%20"));
+  const pick = (suffixes: string[]) => suffixes.map((s) => list.find((u) => u.toLowerCase().endsWith(s))).find(Boolean);
+  const u = kind === "video" ? pick(["~mobile.mp4", "~small.mp4", "~preview.mp4", "~medium.mp4", "~large.mp4", "~orig.mp4"]) : pick(["~large.jpg", "~medium.jpg", "~orig.jpg", "~small.jpg"]);
+  if (!u) throw new Error("aucun fichier utilisable dans " + collectionUrl);
+  return u;
+}
+
+async function visualFor(dir: string, rel: string, name: string, clip: { url: string; kind: "video" | "image" } | null | undefined, query: string, log: (l: string) => void, credits: string[]): Promise<MiftahVisual> {
+  const empty: MiftahVisual = { video: null, videoDurationS: null, image: null };
+  const tryOne = async (c: { url: string; kind: "video" | "image"; title?: string }, auto = false): Promise<MiftahVisual> => {
+    const isCollection = /collection\.json$/i.test(c.url);
+    const src = isCollection ? await nasaAsset(c.url, c.kind) : c.url;
+    const ext = c.kind === "video" ? ".mp4" : path.extname(new URL(src).pathname) || ".jpg";
+    const f = path.join(dir, name + ext);
+    await download(src, f);
+    const credit = `${c.title ?? path.basename(src)} (NASA, domaine public) : ${src}`;
+    if (c.kind === "image") {
+      if (auto) {
+        const small = path.join(dir, name + "-ctrl.jpg");
+        await ffmpeg(["-i", f, "-vf", "scale=360:-2", "-q:v", "5", small]);
+        if ((await hasLiving([small])) === true) throw new Error("être vivant visible, image écartée");
+      }
+      credits.push(credit);
+      return { ...empty, image: `${rel}/${name}${ext}` };
+    }
+    // on ré-encode en 1080 de large, muet, pour un rendu fluide
+    const f2 = path.join(dir, name + "-v.mp4");
+    await ffmpeg(["-i", f, "-an", "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-t", "40", f2]);
+    fs.rmSync(f, { force: true });
+    if (auto && (await hasLiving(await frameShots(f2, dir, name))) === true) {
+      fs.rmSync(f2, { force: true });
+      throw new Error("être vivant visible, clip écarté");
+    }
+    const d = (await mediaDuration(f2)) ?? 8;
+    credits.push(credit);
+    return { video: `${rel}/${name}-v.mp4`, videoDurationS: d, image: null, videoStartS: d > 14 ? Math.min(4, d / 4) : 0 };
+  };
+  try {
+    if (clip) return await tryOne(clip);
+    if (query.trim()) {
+      for (const kind of ["video", "image"] as const) {
+        const hits = (await nasaSearch(query, kind)).filter((h) => !h.living);
+        for (const h of hits.slice(0, 4)) {
+          try {
+            return await tryOne({ url: h.url, kind, title: h.title }, true);
+          } catch (e) {
+            log(`image « ${query} » : ${(e as Error).message}`);
+          }
+        }
+      }
+      log(`aucune image NASA pour « ${query} » : fond uni`);
+    }
+  } catch (e) {
+    log(`image ${name} : ${(e as Error).message}`);
+  }
+  return empty;
+}
+
+// ---------- verset (données de miftahcoran.fr, audio everyayah) ----------
+type SuraJson = { s: number; n: string; ay: { a: string; fr: string }[][] };
+export async function suraInfo(s: number) {
+  const d = await getJson<SuraJson>(`${SITE}/s/${pad3(s)}.json`, `s-${pad3(s)}.json`);
+  return { name: d.n, verses: d.ay.length };
+}
+
+async function buildVerse(req: MiftahReq, dir: string, rel: string, log: (l: string) => void) {
+  const s = req.sourate;
+  const sura = await getJson<SuraJson>(`${SITE}/s/${pad3(s)}.json`, `s-${pad3(s)}.json`);
+  const tr = await getJson<[string, string][]>(`${SITE}/tr/${pad3(s)}.json`, `tr-${pad3(s)}.json`);
+  const tm = await getJson<number[][]>(`${SITE}/t/${req.reciter}/${pad3(s)}.json`, `t-${req.reciter}-${pad3(s)}.json`).catch(() => null);
+  const from = Math.max(1, req.from);
+  const to = Math.min(sura.ay.length, Math.max(from, req.to));
+  const parts: { file: string; startS: number }[] = [];
+  const words: NonNullable<MiftahSegment["verseWords"]> = [];
+  const translation: NonNullable<MiftahSegment["translation"]> = [];
+  let t = 0;
+  for (let a = from; a <= to; a++) {
+    const name = `ayah-${pad3(s)}${pad3(a)}.mp3`;
+    const cached = path.join(CACHE, req.reciter, name);
+    await download(`https://everyayah.com/data/${req.reciter}/${pad3(s)}${pad3(a)}.mp3`, cached);
+    fs.copyFileSync(cached, path.join(dir, name));
+    const d = (await mediaDuration(cached)) ?? 5;
+    parts.push({ file: `${rel}/${name}`, startS: t });
+    const ws = sura.ay[a - 1];
+    const tt = tm?.[a - 1] ?? [];
+    ws.forEach((w, i) => {
+      const st = tt[i * 2] != null ? tt[i * 2] / 1000 : (i / ws.length) * d;
+      const en = tt[i * 2 + 1] != null ? tt[i * 2 + 1] / 1000 : ((i + 1) / ws.length) * d;
+      words.push({ ar: w.a, fr: w.fr, start: t + st, end: t + en, verse: a });
+    });
+    translation.push({ verse: a, text: (tr[a - 1]?.[0] ?? "").replace(/\[\d+\]/g, "").trim(), start: t, end: t + d });
+    t += d;
+  }
+  log(`verset : ${sura.n} ${s}:${from}${to > from ? "-" + to : ""}, ${t.toFixed(1)} s, mot à mot ${tm ? "minuté" : "réparti (pas de minutage pour ce récitateur)"}`);
+  return { parts, words, translation, durationS: t + 0.6, ref: `${sura.n} ${s}:${from}${to > from ? "-" + to : ""}`, suraName: sura.n, from, to, firstTr: translation.map((x) => x.text).join(" ") };
+}
+
+// ---------- sons graves (aucune musique) ----------
+function userSound(kind: "boum" | "nappe"): string | null {
+  const dirs = [path.join(PUBLIC_DIR, "miftah-sons"), MIFTAH_DIR ? path.join(MIFTAH_DIR, "son") : ""].filter(Boolean);
+  const re = kind === "boum" ? /(boum|nova|impact|explosion)/i : /(nappe|hum|voix|drone)/i;
+  for (const d of dirs) {
+    try {
+      const f = fs.readdirSync(d).find((x) => re.test(x) && /\.(wav|mp3|m4a|ogg)$/i.test(x));
+      if (f) return path.join(d, f);
+    } catch {
+      // dossier absent
+    }
+  }
+  return null;
+}
+
+async function makeSounds(dir: string, rel: string, total: number): Promise<{ boom: string; nappe: string }> {
+  const boom = path.join(dir, "boum.wav");
+  const nappe = path.join(dir, "nappe.wav");
+  const ub = userSound("boum");
+  if (ub) await ffmpeg(["-i", ub, "-t", "8", "-ar", "44100", "-ac", "2", boom]);
+  else
+    // grondement grave et long, avec souffle : bruit brun filtré + sinus qui descend
+    await ffmpeg([
+      "-f", "lavfi", "-i", "anoisesrc=color=brown:amplitude=0.9:d=6:r=44100",
+      "-f", "lavfi", "-i", "aevalsrc='0.8*sin(2*PI*(52-14*t)*t)*exp(-0.7*t)':s=44100:d=6",
+      "-filter_complex", "[0]lowpass=f=110,volume=1.4[n];[1]volume=1[s];[n][s]amix=inputs=2:normalize=0,afade=t=in:d=0.05,afade=t=out:st=2:d=4,aecho=0.8:0.6:120|260:0.25|0.15,loudnorm=I=-14:TP=-1[o]",
+      "-map", "[o]", "-ac", "2", boom,
+    ]);
+  const un = userSound("nappe");
+  const d = Math.ceil(total + 2);
+  if (un) await ffmpeg(["-stream_loop", "-1", "-i", un, "-t", String(d), "-ar", "44100", "-ac", "2", nappe]);
+  else
+    // nappe grave sans paroles : accord bas qui respire lentement, filtré comme une voix fermée (« oum »)
+    await ffmpeg([
+      "-f", "lavfi", "-i", `aevalsrc='(0.30*sin(2*PI*98*t)+0.18*sin(2*PI*147.3*t+0.6*sin(2*PI*0.21*t))+0.12*sin(2*PI*196.4*t)+0.06*sin(2*PI*294*t))*(0.65+0.35*sin(2*PI*0.09*t))':s=44100:d=${d}`,
+      "-f", "lavfi", "-i", `anoisesrc=color=brown:amplitude=0.25:d=${d}:r=44100`,
+      "-filter_complex", "[0]lowpass=f=520,equalizer=f=300:t=q:w=1:g=4[v];[1]lowpass=f=240[n];[v][n]amix=inputs=2:normalize=0,aecho=0.8:0.7:260|540:0.3|0.2,afade=t=in:d=2,loudnorm=I=-24:TP=-3[o]",
+      "-map", "[o]", "-ac", "2", nappe,
+    ]);
+  return { boom: `${rel}/boum.wav`, nappe: `${rel}/nappe.wav` };
+}
+
+// ---------- description ----------
+export function description(req: MiftahReq, ref: string, verseText: string, reciterName: string, network: "tiktok" | "instagram" | "youtube"): string {
+  const tags = "#coran #quran #islam #apprendrelarabe #miftah";
+  const lines = [
+    network === "youtube" ? `${req.series}, épisode ${req.episode} : ${req.title} #Shorts` : "",
+    req.question,
+    "",
+    `« ${verseText} » (${ref}, traduction Rachid Maach)`,
+    `Récitation : ${reciterName}`,
+    "",
+    `Le Prophète ﷺ a dit : « ${HADITH.text} » (Muslim 1893). ${network === "instagram" ? "Lien dans la bio : miftahcoran.fr" : "https://miftahcoran.fr"}`,
+    "",
+    req.next ? `Prochain épisode : ${req.next}` : "",
+    tags,
+  ];
+  return lines.filter((l, i) => l !== "" || (i > 0 && lines[i - 1] !== "")).join("\n").trim() + "\n";
+}
+
+// ---------- pipeline ----------
+async function run(job: MiftahJob) {
+  const req = job.request;
+  const log = (l: string) => {
+    job.log.push(l);
+    saveJobs();
+  };
+  const step = (s: string, p: number) => {
+    job.step = s;
+    job.progress = p;
+    saveJobs();
+  };
+  const rel = `${PUB_REL}/job-${job.id}`;
+  const dir = path.join(PUBLIC_DIR, rel);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const credits: string[] = [];
+  job.credits = credits;
+
+  step("Verset et récitation", 0.04);
+  const verse = await buildVerse(req, dir, rel, log);
+
+  step("Voix du grand-père", 0.1);
+  const segs: MiftahSegment[] = [];
+  const say = async (text: string, name: string) => speak(text, req.voice, dir, name);
+  const relOf = (f: string) => `${rel}/${path.basename(f)}`;
+  const voiced: { s: (typeof req.scenes)[number]; v: Awaited<ReturnType<typeof say>> }[] = [];
+  for (let i = 0; i < req.scenes.length; i++) {
+    voiced.push({ s: req.scenes[i], v: await say(req.scenes[i].text, `voix-${i + 1}`) });
+    step(`Voix du grand-père (${i + 1}/${req.scenes.length})`, 0.1 + 0.2 * ((i + 1) / req.scenes.length));
+  }
+  const intro = req.verseIntro.trim() ? await say(req.verseIntro, "voix-verset") : null;
+  const qv = await say(req.question, "voix-question");
+  const hv = await say(HADITH.spoken, "voix-hadith");
+  const nv = req.next.trim() ? await say(`Prochain épisode : ${req.next}. Abonne-toi pour ne pas le manquer.`, "voix-suite") : null;
+  const sv = await say("Apprends l'arabe du Coran, gratuitement, sur Miftâh.", "voix-site");
+
+  step("Images NASA (domaine public)", 0.32);
+  const visuals: MiftahVisual[] = [];
+  for (let i = 0; i < req.scenes.length; i++) {
+    visuals.push(await visualFor(dir, rel, `plan-${i + 1}`, req.scenes[i].clip ?? null, req.scenes[i].query || req.title, log, credits));
+    step(`Images NASA (${i + 1}/${req.scenes.length})`, 0.32 + 0.2 * ((i + 1) / req.scenes.length));
+  }
+  const verseVisual = req.verseQuery.trim() ? await visualFor(dir, rel, "plan-verset", null, req.verseQuery, log, credits) : visuals[visuals.length - 1];
+  const at = (k: number) => visuals[k % visuals.length];
+
+  // Couverture : première image de la vidéo (pour la caler comme couverture à la publication).
+  segs.push({ kind: "cover", durationS: 1.4, text: "", audio: null, words: [], visual: visuals[0] });
+  voiced.forEach(({ s, v }, i) => segs.push({ kind: "scene", durationS: v.durationS + M_GAP, text: s.text, onScreen: s.onScreen || "", audio: relOf(v.file), words: v.words, visual: visuals[i] }));
+  if (intro) segs.push({ kind: "scene", durationS: intro.durationS + M_GAP, text: req.verseIntro, onScreen: "", audio: relOf(intro.file), words: intro.words, visual: verseVisual });
+  segs.push({
+    kind: "verse",
+    durationS: verse.durationS,
+    text: verse.firstTr,
+    audio: null,
+    audioParts: verse.parts,
+    words: [],
+    visual: verseVisual,
+    verseWords: verse.words,
+    translation: verse.translation,
+    ref: verse.ref,
+    reciter: RECITERS[req.reciter] ?? req.reciter,
+  });
+  segs.push({ kind: "question", durationS: qv.durationS + 1.6, text: req.question, audio: relOf(qv.file), words: [], visual: at(1) });
+  segs.push({ kind: "hadith", durationS: hv.durationS + 0.8, text: HADITH.text, onScreen: `« ${HADITH.text} »`, ref: HADITH.ref, audio: relOf(hv.file), words: [], visual: at(2) });
+  if (nv) segs.push({ kind: "next", durationS: nv.durationS + 0.6, text: req.next, onScreen: req.next, audio: relOf(nv.file), words: [], visual: at(3) });
+  segs.push({ kind: "site", durationS: sv.durationS + 1.8, text: "Apprends l'arabe du Coran, gratuitement", audio: relOf(sv.file), words: [], visual: at(0) });
+
+  // Sons : boum à l'ouverture, nappe grave sous la narration, rien pendant le verset, boum sur la fin.
+  step("Bruitages graves", 0.55);
+  const starts: number[] = [];
+  let t = 0;
+  for (const s of segs) {
+    starts.push(t);
+    t += s.durationS;
+  }
+  const vi = segs.findIndex((s) => s.kind === "verse");
+  const snd = await makeSounds(dir, rel, t);
+  const sounds: MiftahSound[] = [
+    { file: snd.boom, startS: 0, durationS: 6, volume: 0.9, fadeS: 0.05 },
+    { file: snd.nappe, startS: starts[1], durationS: Math.max(1, starts[vi] - starts[1] - 0.2), volume: 0.35, fadeS: 1.2 },
+    { file: snd.nappe, startS: starts[vi + 1], durationS: Math.max(1, t - starts[vi + 1]), volume: 0.3, fadeS: 1.2 },
+    { file: snd.boom, startS: starts[segs.length - 1], durationS: 5, volume: 0.8, fadeS: 0.05 },
+  ];
+
+  const props: MiftahProps = { series: req.series, episode: req.episode, title: req.title, subtitle: req.subtitle, site: "miftahcoran.fr", palette: req.palette, segments: segs, sounds };
+  fs.writeFileSync(path.join(dir, "props.json"), JSON.stringify(props, null, 1));
+
+  step("Rendu de la vidéo", 0.6);
+  const serveUrl = await getBundle(log);
+  const browserExecutable = process.env.REMOTION_BROWSER_EXECUTABLE || undefined;
+  const composition = await selectComposition({ serveUrl, id: "Miftah", inputProps: props, browserExecutable });
+  fs.mkdirSync(RENDERS_DIR, { recursive: true });
+  const base = `miftah-${slug(req.series)}-ep${req.episode}-${slug(req.title)}-${job.id}`;
+  const out = path.join(RENDERS_DIR, base + ".mp4");
+  const tmp = path.join(RENDERS_DIR, base + ".tmp.mp4");
+  await renderMedia({
+    composition,
+    serveUrl,
+    codec: "h264",
+    crf: 20,
+    outputLocation: tmp,
+    inputProps: props,
+    browserExecutable,
+    chromiumOptions: { gl: "angle" },
+    concurrency: process.env.REMOTION_CONCURRENCY ? Number(process.env.REMOTION_CONCURRENCY) : undefined,
+    onProgress: ({ progress }) => {
+      const p = 0.6 + progress * 0.36;
+      if (p - job.progress > 0.02) step(`Rendu de la vidéo (${Math.round(progress * 100)} %)`, p);
+    },
+  });
+  fs.renameSync(tmp, out);
+  const coverFile = path.join(RENDERS_DIR, base + "-couverture.png");
+  await renderStill({ composition, serveUrl, inputProps: props, frame: 20, output: coverFile, browserExecutable, chromiumOptions: { gl: "angle" } });
+  job.video = path.basename(out);
+  job.cover = path.basename(coverFile);
+  const reciterName = RECITERS[req.reciter] ?? req.reciter;
+  job.description = description(req, verse.ref, verse.firstTr, reciterName, "tiktok");
+
+  // Rangement dans le dossier Miftâh du PC (MIFTAH_DIR, ex. E:\pro\10_Miftah) s'il existe.
+  const root = MIFTAH_DIR;
+  if (root && fs.existsSync(root)) {
+    step("Rangement dans le dossier Miftâh", 0.98);
+    const ep = `ep${String(req.episode).padStart(2, "0")}-${slug(req.title).toLowerCase()}`;
+    const serie = slug(req.series);
+    for (const net of ["TikTok", "Instagram", "YouTube"] as const) {
+      const d = path.join(root, "vidéo", net, serie, ep);
+      fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, "description.txt"), description(req, verse.ref, verse.firstTr, reciterName, net.toLowerCase() as "tiktok"));
+      if (net === "TikTok") {
+        fs.copyFileSync(out, path.join(d, `${ep}.mp4`));
+        fs.copyFileSync(coverFile, path.join(d, `${ep}-couverture.png`));
+        fs.writeFileSync(path.join(d, "sources-images.txt"), credits.join("\n") + "\n");
+        job.exportedTo = d;
+      }
+    }
+    log(`rangé dans ${job.exportedTo}`);
+  }
+  step("Terminé", 1);
+  job.status = "terminé";
+  saveJobs();
+}
+
+let running = false;
+async function pump() {
+  if (running) return;
+  const job = jobs.find((j) => j.status === "attente");
+  if (!job) return;
+  running = true;
+  job.status = "en cours";
+  try {
+    await run(job);
+  } catch (e) {
+    job.status = "erreur";
+    job.error = (e as Error).message;
+    job.log.push("erreur : " + ((e as Error).stack ?? (e as Error).message));
+  }
+  saveJobs();
+  running = false;
+  void pump();
+}
+
+// ---------- brouillon écrit par Claude (à relire et vérifier) ----------
+const DraftSchema = z.object({
+  title: z.string(),
+  subtitle: z.string(),
+  scenes: z.array(z.object({ text: z.string(), onScreen: z.string(), query: z.string().describe("Requête en anglais pour la photothèque NASA, sans personne ni animal") })).min(4).max(9),
+  verseIntro: z.string(),
+  verseQuery: z.string(),
+  question: z.string(),
+  next: z.string(),
+  sources: z.array(z.string()).describe("Sources vérifiables des faits cités (titre et adresse)"),
+  warnings: z.string().describe("Ce qui reste à vérifier ou les avis divergents à présenter"),
+});
+const DRAFT_SYSTEM = `Tu écris le texte d'une vidéo courte (60 à 120 s) pour Miftâh, une appli gratuite pour apprendre l'arabe du Coran.
+La voix est celle d'un grand-père sage et rassurant qui parle à son petit-enfant : phrases courtes, simples, chaleureuses, en français de France.
+Règles absolues :
+- Ne jamais inventer : chaque fait scientifique doit être exact, connu, et listé dans sources avec une source vérifiable. Si tu n'es pas sûr, ne le dis pas.
+- Sujet « miracle scientifique » ou discuté : présenter les avis sans trancher (certains savants y voient..., d'autres rappellent que...).
+- Ne jamais citer le Coran de mémoire dans la narration : le verset sera récité et traduit à part (traduction Rachid Maach).
+- Aucun tiret long, aucune formule creuse, aucune mention d'une IA.
+- Les requêtes d'images sont pour la photothèque NASA : paysages, Terre vue de l'espace, planètes, nuages, mer, montagnes. Jamais de personne ni d'animal.
+- La question finale n'est ni difficile ni bête : elle fait réfléchir et donne envie de commenter.
+- 5 à 7 scènes, chacune 1 à 3 phrases. verseIntro annonce le verset en une phrase.`;
+
+async function draft(input: { subject: string; series: string; episode: number; sourate: number; from: number; to: number; next?: string }) {
+  const sura = await getJson<SuraJson>(`${SITE}/s/${pad3(input.sourate)}.json`, `s-${pad3(input.sourate)}.json`);
+  const tr = await getJson<[string, string][]>(`${SITE}/tr/${pad3(input.sourate)}.json`, `tr-${pad3(input.sourate)}.json`);
+  const vt = [];
+  for (let a = input.from; a <= Math.max(input.from, input.to); a++) vt.push(`${a}. ${(tr[a - 1]?.[0] ?? "").replace(/\[\d+\]/g, "")}`);
+  const workspace = process.env.ANTHROPIC_WORKSPACE_ID;
+  const client = new Anthropic(workspace ? { defaultHeaders: { "anthropic-workspace-id": workspace } } : {});
+  const r = await client.messages.parse({
+    model: process.env.NICHE_MODEL || "claude-opus-5-5",
+    max_tokens: 8000,
+    thinking: { type: "adaptive" },
+    system: DRAFT_SYSTEM,
+    messages: [
+      {
+        role: "user",
+        content: `Série : ${input.series}, épisode ${input.episode}.\nSujet : ${input.subject}\nVerset : ${sura.n} ${input.sourate}:${input.from}-${input.to}\nTraduction Rachid Maach :\n${vt.join("\n")}\n${input.next ? "Épisode suivant prévu : " + input.next : ""}`,
+      },
+    ],
+    output_config: { effort: "high", format: zodOutputFormat(DraftSchema) },
+  });
+  if (!r.parsed_output) throw new Error("Réponse du modèle illisible");
+  return r.parsed_output;
+}
+
+// ---------- routes ----------
+export function registerMiftah(app: Express) {
+  app.get("/api/miftah/presets", async (_req, res) => {
+    res.json({ voices: VOICES, reciters: RECITERS, hadith: HADITH, rubberband: await hasRubberband(), piper: Boolean(process.env.PIPER_MODEL), miftahDir: MIFTAH_DIR || null, claude: Boolean(process.env.ANTHROPIC_API_KEY) });
+  });
+  app.get("/api/miftah/sourate/:n", async (req, res) => {
+    try {
+      res.json(await suraInfo(Number(req.params.n)));
+    } catch (e) {
+      res.status(502).json({ error: (e as Error).message });
+    }
+  });
+  app.get("/api/miftah/nasa", async (req, res) => {
+    try {
+      const q = String(req.query.q || "");
+      const kind = req.query.kind === "image" ? "image" : "video";
+      res.json(await nasaSearch(q, kind));
+    } catch (e) {
+      res.status(502).json({ error: (e as Error).message });
+    }
+  });
+  app.post("/api/miftah/voice-test", async (req, res) => {
+    try {
+      const text = String(req.body?.text || "Mon enfant, viens t'asseoir près de moi. Regarde le ciel cette nuit : chaque étoile est un signe.").slice(0, 600);
+      const voice = (String(req.body?.voice || "grand-pere") as MiftahVoice) in VOICES ? (String(req.body?.voice || "grand-pere") as MiftahVoice) : "grand-pere";
+      const dir = path.join(PUB, "essais");
+      const name = `essai-${voice}-${Date.now()}`;
+      const r = await speak(text, voice, dir, name);
+      res.json({ url: `/public/${PUB_REL}/essais/${path.basename(r.file)}`, durationS: r.durationS });
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message });
+    }
+  });
+  app.post("/api/miftah/draft", async (req, res) => {
+    try {
+      if (!process.env.ANTHROPIC_API_KEY) return res.status(400).json({ error: "Il faut la clé ANTHROPIC_API_KEY dans E:\\REHOOK\\.env pour écrire un brouillon." });
+      const b = req.body ?? {};
+      res.json(await draft({ subject: String(b.subject || ""), series: String(b.series || "Science et Coran"), episode: Number(b.episode || 1), sourate: Number(b.sourate), from: Number(b.from), to: Number(b.to || b.from), next: String(b.next || "") }));
+    } catch (e) {
+      res.status(500).json({ error: (e as Error).message });
+    }
+  });
+  app.get("/api/miftah/jobs", (_req, res) => res.json(jobs));
+  app.post("/api/miftah/render", (req, res) => {
+    const parsed = MiftahRequest.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join(".")} : ${i.message}`).join(" ; ") });
+    const id = (jobs.reduce((m, j) => Math.max(m, j.id), 0) || 0) + 1;
+    const job: MiftahJob = { id, createdAt: Date.now(), status: "attente", step: "En attente", progress: 0, log: [], request: parsed.data };
+    jobs.unshift(job);
+    saveJobs();
+    void pump();
+    res.json(job);
+  });
+  app.delete("/api/miftah/jobs/:id", (req, res) => {
+    const id = Number(req.params.id);
+    const j = jobs.find((x) => x.id === id);
+    if (!j) return res.status(404).json({ error: "introuvable" });
+    if (j.status === "en cours") return res.status(409).json({ error: "rendu en cours" });
+    jobs = jobs.filter((x) => x.id !== id);
+    fs.rmSync(path.join(PUB, `job-${id}`), { recursive: true, force: true });
+    saveJobs();
+    res.json({ ok: true });
+  });
+}

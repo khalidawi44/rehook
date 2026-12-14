@@ -1,6 +1,8 @@
 import React from "react";
 import { Composition } from "remotion";
 import { Rehook } from "./Rehook";
+import { Miftah } from "./Miftah";
+import { M_FPS, miftahFrames, type MiftahProps } from "./miftahTypes";
 import { FPS, HEIGHT, WIDTH, totalFrames, type RehookProps } from "./types";
 
 const DEMO_PROPS: RehookProps = {
@@ -48,8 +50,35 @@ const DEMO_PROPS: RehookProps = {
   showHookCard: true,
 };
 
+const MIFTAH_DEMO: MiftahProps = {
+  series: "Science et Coran",
+  episode: 3,
+  title: "Les montagnes",
+  subtitle: "Des piquets pour la Terre ?",
+  site: "miftahcoran.fr",
+  palette: ["#0b1030", "#e8c766", "#3b46c4"],
+  segments: [
+    { kind: "cover", durationS: 1.2, text: "", audio: null, words: [], visual: { video: null, videoDurationS: null, image: null } },
+    { kind: "scene", durationS: 4, text: "Regarde ces montagnes.", onScreen: "Les montagnes", audio: null, words: [{ text: "Regarde", start: 0.2, end: 0.8 }, { text: "ces", start: 0.8, end: 1 }, { text: "montagnes.", start: 1, end: 1.8 }], visual: { video: null, videoDurationS: null, image: null } },
+    { kind: "question", durationS: 3, text: "Et toi ?", audio: null, words: [], visual: { video: null, videoDurationS: null, image: null } },
+    { kind: "site", durationS: 3, text: "Apprends l'arabe du Coran, gratuitement", audio: null, words: [], visual: { video: null, videoDurationS: null, image: null } },
+  ],
+  sounds: [],
+};
+
 export const Root: React.FC = () => {
   return (
+    <>
+    <Composition
+      id="Miftah"
+      component={Miftah}
+      durationInFrames={miftahFrames(MIFTAH_DEMO)}
+      fps={M_FPS}
+      width={WIDTH}
+      height={HEIGHT}
+      defaultProps={MIFTAH_DEMO}
+      calculateMetadata={({ props }) => ({ durationInFrames: miftahFrames(props) })}
+    />
     <Composition
       id="Rehook"
       component={Rehook}
@@ -60,5 +89,6 @@ export const Root: React.FC = () => {
       defaultProps={DEMO_PROPS}
       calculateMetadata={({ props }) => ({ durationInFrames: totalFrames(props) })}
     />
+    </>
   );
 };
