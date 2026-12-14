@@ -487,6 +487,36 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     else update(d.uid, { outS: Math.min(c.durationS, Math.max(d.inS + 0.1, d.outS + dt * c.speed)) });
   };
   const onTrackUp = () => (dragRef.current = null);
+  // Barre d'une piste : déplacée ou étirée à la souris, sans bouger le curseur de lecture.
+  type Lane = { key: string; label: string; color: string; start: number; end: number; min?: number; max?: number; fixed?: boolean; active?: boolean; set: (start: number, end: number) => void; pick: () => void };
+  const dragLane = (e: React.PointerEvent, l: Lane, mode: "move" | "start" | "end") => {
+    e.stopPropagation();
+    e.preventDefault();
+    l.pick();
+    if (l.fixed) return;
+    const r = trackRef.current?.getBoundingClientRect();
+    if (!r || !r.width) return;
+    const sx = e.clientX;
+    const lo = l.min ?? 0;
+    const hi = l.max ?? total;
+    const len = l.end - l.start;
+    const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+    const round = (v: number) => Math.round(v * 100) / 100;
+    const move = (ev: PointerEvent) => {
+      const dt = ((ev.clientX - sx) / r.width) * total;
+      if (mode === "move") {
+        const ns = clamp(l.start + dt, lo, Math.max(lo, hi - len));
+        l.set(round(ns), round(ns + len));
+      } else if (mode === "start") l.set(round(clamp(l.start + dt, lo, l.end - 0.05)), l.end);
+      else l.set(l.start, round(clamp(l.end + dt, l.start + 0.05, hi)));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const startTrim = (e: React.PointerEvent, c: TClip, edge: "in" | "out") => {
     e.stopPropagation();
     (trackRef.current as HTMLElement | null)?.setPointerCapture(e.pointerId);
@@ -1039,6 +1069,38 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     setSelOverlay(o.id);
     setTool("layers");
   };
+  const lanes: Lane[] = (() => {
+    const out: Lane[] = [];
+    texts.forEach((t) =>
+      out.push({ key: `t${t.id}`, label: `🔤 ${t.text.split("\n")[0] || "Texte"}`, color: "bg-sky-400", start: t.start, end: t.end, active: selText === t.id && tool === "texts", set: (a, b) => updateText(t.id, { start: a, end: b, full: false }), pick: () => { setSelText(t.id); setTool("texts"); } }),
+    );
+    overlays.forEach((o) =>
+      out.push({ key: `o${o.id}`, label: o.kind === "image" ? `🏷️ ${(o.file ?? "image").replace(/\.[^.]+$/, "")}` : "🎞️ Vidéo incrustée", color: "bg-violet-400", start: o.start, end: o.end, active: selOverlay === o.id && tool === "layers", set: (a, b) => setOverlays((list) => list.map((x) => (x.id === o.id ? { ...x, start: a, end: b, full: false } : x))), pick: () => { setSelOverlay(o.id); setTool("layers"); } }),
+    );
+    let acc = 0;
+    clips.forEach((c) => {
+      const cs = acc;
+      acc += clipLen(c);
+      const zones = zonesOf(c);
+      zones.forEach((z, n) =>
+        out.push({
+          key: `g${c.uid}${n}`,
+          label: `🧽 Gomme ${n + 1}`,
+          color: "bg-red-400",
+          start: cs + (z.start - c.inS) / c.speed,
+          end: cs + (z.end - c.inS) / c.speed,
+          min: cs,
+          max: cs + clipLen(c),
+          active: sel === c.uid && tool === "clip",
+          // La zone reste dans son morceau : ses bornes sont ramenées au temps de la vidéo source.
+          set: (a, b) => setZones(c, zones.map((x, m) => (m === n ? { ...x, start: c.inS + (a - cs) * c.speed, end: c.inS + (b - cs) * c.speed } : x))),
+          pick: () => { setSel(c.uid); setTool("clip"); },
+        }),
+      );
+    });
+    if (musicSel && total > 0) out.push({ key: "music", label: `🎵 ${musicSel.replace(/\.[^.]+$/, "")}`, color: "bg-fuchsia-400", start: 0, end: total, fixed: true, set: () => {}, pick: () => setTool("music") });
+    return out;
+  })();
   const stickerUrl = (file?: string) => `/public/stickers/${encodeURIComponent(file ?? "")}`;
   const pipSources: { label: string; source: ClipSource; durationS: number | null }[] = [
     ...(sources?.videos ?? []).map((v) => ({ label: v.name, source: { kind: "video" as const, id: v.id }, durationS: v.durationS })),
@@ -1825,7 +1887,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
           <button onClick={() => goTo(head + 0.1)} className="rounded-lg border border-zinc-700 px-2 py-1.5 hover:bg-zinc-800">+0,1</button>
           <button onClick={() => goTo(head + 1)} className="rounded-lg border border-zinc-700 px-2 py-1.5 hover:bg-zinc-800">+1 s</button>
           <label className="flex items-center gap-1 text-xs text-zinc-400"><input type="checkbox" checked={showThumbs} onChange={(e) => setShowThumbs(e.target.checked)} className="accent-green-500" /> Miniatures et onde</label>
-          <span className="ml-auto text-xs text-zinc-500">Glisse sur la barre, tire les bords d'un clip. Clavier : espace, ← →, S, I, O, Suppr, Ctrl+Z / Ctrl+Y.</span>
+          <span className="ml-auto text-xs text-zinc-500">Glisse sur la barre, tire les bords d'un clip. Sous les clips : chaque ajout a sa barre, à glisser ou à étirer. Clavier : espace, ← →, S, I, O, Suppr, Ctrl+Z / Ctrl+Y.</span>
         </div>
         <div
           ref={trackRef}
@@ -1837,7 +1899,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
             const d = JSON.parse(raw) as { src: ClipSource; name: string; url: string; durationS: number | null };
             add(d.src, d.name, d.url, d.durationS);
           }}
-          className="relative h-24 w-full cursor-col-resize select-none overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 touch-none"
+          className="relative min-h-24 w-full cursor-col-resize select-none overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 touch-none"
           onPointerDown={onTrackDown}
           onPointerMove={onTrackMove}
           onPointerUp={onTrackUp}
@@ -1893,12 +1955,22 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
               <div key={c.id} className="absolute top-1 h-3 rounded bg-yellow-400/70" style={{ left: `${(c.start / Math.max(0.01, total)) * 100}%`, width: `${Math.max(0.3, ((c.end - c.start) / Math.max(0.01, total)) * 100)}%` }} title={c.text} />
             ))}
           </div>
-          <div className="relative h-5">
-            {texts.map((t) => (
-              <div key={t.id} className="absolute top-1 h-3 rounded bg-sky-400/70" style={{ left: `${(t.start / Math.max(0.01, total)) * 100}%`, width: `${Math.max(0.3, ((t.end - t.start) / Math.max(0.01, total)) * 100)}%` }} title={t.text} />
-            ))}
-            {musicSel ? <div className="absolute bottom-0 left-0 h-1 w-full bg-fuchsia-500/60" title="Musique" /> : null}
-          </div>
+          {/* Pistes : tout ce qu'on ajoute (textes, logos et images, zones de gomme, musique) a sa barre sous les clips,
+              avec son nom. On la glisse pour la déplacer, on tire ses bords pour l'allonger ou la raccourcir. */}
+          {lanes.map((l) => (
+            <div key={l.key} className="relative h-6 border-t border-zinc-800/60">
+              <div
+                onPointerDown={(e) => dragLane(e, l, "move")}
+                title={`${l.label} : de ${fmtS(l.start)} à ${fmtS(l.end)}${l.fixed ? "" : ". Glisse pour déplacer, tire un bord pour changer la durée."}`}
+                className={`absolute top-0.5 flex h-5 items-center overflow-hidden rounded text-[10px] font-medium text-black ${l.color} ${l.fixed ? "cursor-default opacity-70" : "cursor-grab active:cursor-grabbing"} ${l.active ? "ring-2 ring-white" : ""}`}
+                style={{ left: `${(l.start / Math.max(0.01, total)) * 100}%`, width: `${Math.max(0.6, ((l.end - l.start) / Math.max(0.01, total)) * 100)}%`, minWidth: 14 }}
+              >
+                {!l.fixed ? <span onPointerDown={(e) => dragLane(e, l, "start")} className="h-full w-1.5 shrink-0 cursor-ew-resize bg-black/40 hover:bg-black/70" /> : null}
+                <span className="min-w-0 flex-1 truncate px-1">{l.label}</span>
+                {!l.fixed ? <span onPointerDown={(e) => dragLane(e, l, "end")} className="h-full w-1.5 shrink-0 cursor-ew-resize bg-black/40 hover:bg-black/70" /> : null}
+              </div>
+            </div>
+          ))}
           {total > 0 ? <div className="pointer-events-none absolute top-0 h-full w-0.5 bg-red-500" style={{ left: `${(head / total) * 100}%` }} /> : null}
         </div>
         </div>
