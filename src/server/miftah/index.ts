@@ -477,7 +477,7 @@ async function run(job: MiftahJob) {
   const intro = req.verseIntro.trim() ? await say(req.verseIntro, "voix-verset") : null;
   const qv = await say(req.question, "voix-question");
   const hv = await say(HADITH.spoken, "voix-hadith");
-  const nv = req.next.trim() ? await say(`Prochain épisode : ${req.next}. Abonne-toi pour ne pas le manquer.`, "voix-suite") : null;
+  const nv = req.next.trim() ? await say(`Prochain épisode : ${req.next}. Abonne-toi, et aime la vidéo si elle t'a fait du bien.`, "voix-suite") : null;
   const sv = await say("Apprends l'arabe du Coran, gratuitement, sur Miftâh.", "voix-site");
 
   step("Images NASA (domaine public)", 0.32);
@@ -486,7 +486,12 @@ async function run(job: MiftahJob) {
     visuals.push(await visualFor(dir, rel, `plan-${i + 1}`, req.scenes[i].clip ?? null, req.scenes[i].query || req.title, log, credits));
     step(`Images NASA (${i + 1}/${req.scenes.length})`, 0.32 + 0.2 * ((i + 1) / req.scenes.length));
   }
-  const verseVisual = req.verseQuery.trim() ? await visualFor(dir, rel, "plan-verset", null, req.verseQuery, log, credits) : visuals[visuals.length - 1];
+  const vq = req.verseQuery.trim();
+  const verseVisual = /^https?:\/\//.test(vq)
+    ? await visualFor(dir, rel, "plan-verset", { url: vq, kind: /\/video\//.test(vq) ? "video" : "image" }, "", log, credits)
+    : vq
+      ? await visualFor(dir, rel, "plan-verset", null, vq, log, credits)
+      : visuals[visuals.length - 1];
   const at = (k: number) => visuals[k % visuals.length];
 
   // Couverture : première image de la vidéo (pour la caler comme couverture à la publication).
@@ -533,6 +538,14 @@ async function run(job: MiftahJob) {
 
   step("Rendu de la vidéo", 0.6);
   const serveUrl = await getBundle(log);
+  // Le bundle Remotion copie le dossier public au moment où il est créé : on y ajoute les fichiers de ce rendu.
+  if (!/^https?:/.test(serveUrl)) {
+    try {
+      fs.cpSync(dir, path.join(serveUrl, "public", rel), { recursive: true });
+    } catch (e) {
+      log("copie vers le bundle : " + (e as Error).message);
+    }
+  }
   const browserExecutable = process.env.REMOTION_BROWSER_EXECUTABLE || undefined;
   const composition = await selectComposition({ serveUrl, id: "Miftah", inputProps: props, browserExecutable });
   fs.mkdirSync(RENDERS_DIR, { recursive: true });

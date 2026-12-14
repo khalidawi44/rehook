@@ -27,6 +27,15 @@ export async function renderVideo(
 ): Promise<string> {
   fs.mkdirSync(RENDERS_DIR, { recursive: true });
   const serveUrl = await getBundle(log);
+  // Le bundle a copié le dossier public à sa création : on y recopie les fichiers des rendus faits depuis.
+  for (const sub of ["jobs", "music", "captures"]) {
+    try {
+      const from = path.join(PUBLIC_DIR, sub);
+      if (fs.existsSync(from) && !/^https?:/.test(serveUrl)) fs.cpSync(from, path.join(serveUrl, "public", sub), { recursive: true });
+    } catch {
+      // rien à copier
+    }
+  }
   const browserExecutable = process.env.REMOTION_BROWSER_EXECUTABLE || undefined;
   const composition = await selectComposition({ serveUrl, id: "Rehook", inputProps: props, browserExecutable });
   const outputLocation = path.join(RENDERS_DIR, `rehook-${jobId}.mp4`);
