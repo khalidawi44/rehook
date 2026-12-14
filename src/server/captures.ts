@@ -1,5 +1,6 @@
 // Enregistrements d'écran : WebM reçu du navigateur, converti en MP4 (H.264)
 // dans data/public/captures/, réutilisable comme fond d'une recréation.
+import { inActiveChannel, tagItem } from "./scope.js";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -30,9 +31,11 @@ function writeMeta(list: Capture[]) {
   fs.writeFileSync(metaFile, JSON.stringify(list, null, 2));
 }
 
+/** Tous les enregistrements, toutes chaînes confondues (usage interne). */
+export const allCaptures = (): Capture[] => readMeta().filter((c) => fs.existsSync(path.join(CAPTURES_DIR, c.file)));
+
 export function listCaptures(): Capture[] {
-  return readMeta()
-    .filter((c) => fs.existsSync(path.join(CAPTURES_DIR, c.file)))
+  return inActiveChannel("capture", allCaptures(), (c) => c.id)
     .map((c) => (c.state === "converting" ? { ...c, progress: liveProgress.get(c.id) ?? 0 } : c));
 }
 
@@ -136,6 +139,7 @@ export function beginCapture(name: string): Capture {
   fs.writeFileSync(path.join(CAPTURES_DIR, `${id}.webm`), "");
   const capture: Capture = { id, name: name.trim() || `capture-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}`, file: `${id}.webm`, url: `/public/captures/${id}.webm`, durationS: 0, width: 0, height: 0, createdAt: Math.floor(Date.now() / 1000), state: "recording" };
   writeMeta([capture, ...readMeta()]);
+  tagItem("capture", id);
   return capture;
 }
 

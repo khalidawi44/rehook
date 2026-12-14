@@ -2,6 +2,7 @@
 // recréations) avec coupes, effets par clip, transitions, musique, sous-titres
 // incrustés et textes, puis exporte en MP4 via ffmpeg. Les exports tournent en
 // arrière-plan et se suivent par identifiant.
+import { activeChannel, inActiveChannel, tagItem, untagItem } from "./scope.js";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, execFile } from "node:child_process";
@@ -9,7 +10,7 @@ import { promisify } from "node:util";
 import { db, type VideoRow } from "./db.js";
 import { FFMPEG, FFPROBE, mediaDuration } from "./media.js";
 import { PUBLIC_DIR, RENDERS_DIR } from "./paths.js";
-import { CAPTURES_DIR, listCaptures } from "./captures.js";
+import { CAPTURES_DIR, allCaptures, listCaptures } from "./captures.js";
 import { ensureSourceFile } from "./recreate/analyze.js";
 import { buildAss, DEFAULT_STYLE, transcribeAudio, wordsToCues, type Cue, type SubtitleStyle, type TextItem } from "./subtitles.js";
 import { coverImage, detectBpm } from "./tools/media-analysis.js";
@@ -103,7 +104,7 @@ async function resolveSource(src: ClipSource): Promise<string> {
     return f;
   }
   if (src.kind === "capture") {
-    const c = listCaptures().find((x) => x.id === src.id);
+    const c = allCaptures().find((x) => x.id === src.id);
     if (!c) throw new Error("Enregistrement introuvable : " + src.id);
     return path.join(CAPTURES_DIR, c.file);
   }
@@ -128,10 +129,10 @@ export async function montageSources() {
       `SELECT v.id, v.caption, v.duration_s, v.cover_file, v.cover_url, v.posted_at, v.favorite, a.handle, a.followed,
               (SELECT MAX(s.views) FROM snapshots s WHERE s.video_id = v.id) AS views
        FROM videos v JOIN accounts a ON a.id = v.account_id
-       WHERE v.source <> 'demo' ORDER BY v.last_seen_at DESC LIMIT 600`,
+       WHERE v.source <> 'demo' AND v.channel_id = ? ORDER BY v.last_seen_at DESC LIMIT 600`,
     )
-    .all() as { id: number; caption: string; duration_s: number | null; cover_file: string | null; cover_url: string | null; posted_at: number | null; favorite: number; handle: string; followed: number; views: number | null }[];
-  const renders = (db.prepare("SELECT id, brief, created_at FROM jobs WHERE status = 'done' AND output_file IS NOT NULL ORDER BY id DESC").all() as { id: number; brief: string | null; created_at: number }[])
+    .all(activeChannel()) as { id: number; caption: string; duration_s: number | null; cover_file: string | null; cover_url: string | null; posted_at: number | null; favorite: number; handle: string; followed: number; views: number | null }[];
+  const renders = (db.prepare("SELECT j.id, j.brief, j.created_at FROM jobs j JOIN videos v ON v.id = j.video_id WHERE j.status = 'done' AND j.output_file IS NOT NULL AND v.channel_id = ? ORDER BY j.id DESC").all(activeChannel()) as { id: number; brief: string | null; created_at: number }[])
     .filter((j) => fs.existsSync(path.join(RENDERS_DIR, `rehook-${j.id}.mp4`)))
     .map((j) => {
       let title = `Recréation #${j.id}`;
@@ -173,8 +174,10 @@ function musicMeta(f: string): { bpm?: number | null; durationS?: number | null 
   }
 }
 
+export const allMusicFiles = () => fs.readdirSync(MUSIC_DIR).filter((f) => /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(f));
+
 export async function listMusic() {
-  const files = fs.readdirSync(MUSIC_DIR).filter((f) => /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(f));
+  const files = inActiveChannel("music", allMusicFiles(), (f) => f);
   const out: { cover: string | null; file: string; name: string; durationS: number | null; url: string; bpm: number | null }[] = [];
   for (const f of files) {
     let meta = musicMeta(f);
@@ -209,6 +212,7 @@ export function deleteMusic(file: string): boolean {
   fs.rmSync(p, { force: true });
   fs.rmSync(p + ".json", { force: true });
   fs.rmSync(p + ".cover", { force: true });
+  untagItem("music", path.basename(file));
   return true;
 }
 
@@ -615,6 +619,7 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   const job: MontageJob = { id, name: req.name?.trim() || `montage-${id}`, status: "running", progress: 0, output: null, url: null, error: null, createdAt: Math.floor(Date.now() / 1000), durationS: 0 };
   jobs.set(id, job);
+  tagItem("montage", id);
 
   (async () => {
     const { files, audios } = await prepare(req, (l) => console.log("[rehook] montage :", l));

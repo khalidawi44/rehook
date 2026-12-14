@@ -339,6 +339,7 @@ export const api = {
   retryJob: (id: number, options: JobOptions) => req<Job>(`/api/jobs/${id}/retry`, { method: "POST", body: JSON.stringify(options) }),
   deleteJob: (id: number) => req<{ ok: boolean }>(`/api/jobs/${id}`, { method: "DELETE" }),
   music: () => req<MusicTrack[]>("/api/music"),
+  moveToChannel: (kind: "music" | "capture" | "project" | "montage", id: string, channel: string) => req<{ ok: boolean }>("/api/scope/move", { method: "POST", body: JSON.stringify({ kind, id, channel }) }),
   soundBegin: (name: string, rate: number, channels: number) => req<{ id: string }>("/api/sounds/live", { method: "POST", body: JSON.stringify({ name, rate, channels }) }),
   soundChunk: async (id: string, chunk: ArrayBuffer) => {
     const r = await fetch(`/api/sounds/live/${id}/chunk`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: chunk });

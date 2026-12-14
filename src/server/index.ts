@@ -1,4 +1,5 @@
 // API Rehook + fichiers statiques (interface compilée, miniatures, rendus).
+import { inActiveChannel, retagChannel, tagItem, tagLegacy, type ScopeKind } from "./scope.js";
 import { appendSound, beginSound, finishSound, recoverSounds, saveSoundCover } from "./sounds.js";
 import "./env.js";
 import os from "node:os";
@@ -26,9 +27,9 @@ import { feedCards, feedCategories, listCards, stats, toCard, type ListQuery } f
 import { discoveryMode, importUrls, log, runCollection, runState, runWatch, scheduleRefresh } from "./collector.js";
 import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
-import { appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
+import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
 import { ensureSourceFile, lastSourceError } from "./recreate/analyze.js";
-import { MUSIC_DIR, CLIP_EFFECTS, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
+import { MUSIC_DIR, CLIP_EFFECTS, allMusicFiles, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -210,7 +211,14 @@ app.get("/api/accounts", (_req, res) => {
     )
     .all() as (AccountRow & { videos: number })[];
   const channel = getSettings().activeChannel;
-  res.json(rows.map((a) => ({ ...a, followed: parseChannels(a.channels).includes(channel) ? 1 : 0, followedElsewhere: a.followed && !parseChannels(a.channels).includes(channel) ? 1 : 0 })));
+  // Cloisonnement : on ne montre que les comptes suivis dans cette chaîne ou qui y ont des vidéos.
+  const here = new Set((db.prepare("SELECT DISTINCT account_id FROM videos WHERE channel_id = ?").all(channel) as { account_id: number }[]).map((r) => r.account_id));
+  const count = db.prepare("SELECT COUNT(*) AS n FROM videos WHERE account_id = ? AND channel_id = ?");
+  res.json(
+    rows
+      .filter((a) => parseChannels(a.channels).includes(channel) || here.has(a.id))
+      .map((a) => ({ ...a, videos: (count.get(a.id, channel) as { n: number }).n, followed: parseChannels(a.channels).includes(channel) ? 1 : 0, followedElsewhere: 0 })),
+  );
 });
 
 app.post(
@@ -291,6 +299,8 @@ app.put("/api/channels/:id", (req, res) => {
 });
 app.delete("/api/channels/:id", (req, res) => {
   if (!deleteChannel(String(req.params.id))) return void res.status(400).json({ error: "Impossible : chaîne inconnue ou dernière chaîne" });
+  // Ses sons, enregistrements et projets ne disparaissent pas : ils passent dans la chaîne restante.
+  retagChannel(String(req.params.id), getSettings().activeChannel);
   scheduleRefresh();
   res.json(listChannels());
 });
@@ -453,7 +463,7 @@ app.delete("/api/captures/:id", (req, res) => res.json({ ok: deleteCapture(Strin
 // ---- Montage -----------------------------------------------------------------
 
 app.get("/api/montage/sources", asyncRoute(async (_req, res) => void res.json(await montageSources())));
-app.get("/api/montage", (_req, res) => res.json(listMontages()));
+app.get("/api/montage", (_req, res) => res.json(inActiveChannel("montage", listMontages(), (m) => m.id)));
 app.get("/api/montage/:id", (req, res) => {
   const j = getMontage(String(req.params.id));
   if (!j) return res.status(404).json({ error: "Export introuvable" });
@@ -717,6 +727,16 @@ app.get("/api/music/:file/cover", (req, res) => {
   const f = path.join(MUSIC_DIR, path.basename(String(req.params.file)) + ".cover");
   if (!fs.existsSync(f)) return void res.status(404).end();
   res.sendFile(f, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-cache" } });
+});
+// Déplacer un son, un enregistrement ou un projet dans une autre chaîne.
+app.post("/api/scope/move", (req, res) => {
+  const kind = String(req.body?.kind ?? "") as ScopeKind;
+  const id = String(req.body?.id ?? "");
+  const channel = String(req.body?.channel ?? "");
+  if (!["music", "capture", "project", "montage"].includes(kind) || !id) return void res.status(400).json({ error: "Élément inconnu" });
+  if (!getSettings().channels.some((c) => c.id === channel)) return void res.status(404).json({ error: "Chaîne inconnue" });
+  tagItem(kind, id, channel);
+  res.json({ ok: true });
 });
 app.get("/api/music", asyncRoute(async (_req, res) => void res.json(await listMusic())));
 app.post(
@@ -1050,6 +1070,26 @@ async function youtubeGta6() {
   setActiveChannel(active);
 }
 
+// 14/12/2026 : cloisonnement des chaînes. Ce qui existait avant (sons, enregistrements, projets) est rangé une fois
+// dans la chaîne la plus ancienne ; ensuite chaque nouvel élément prend la chaîne où il est créé.
+const CLOISONNEMENT = "cloisonnement-20261214";
+function cloisonnement() {
+  const s = getSettings();
+  if (s.done.includes(CLOISONNEMENT)) return;
+  const oldest = [...s.channels].sort((a, b) => a.createdAt - b.createdAt)[0]?.id ?? s.activeChannel;
+  try {
+    tagLegacy("music", allMusicFiles(), oldest);
+    tagLegacy("capture", allCaptures().map((c) => c.id), oldest);
+    tagLegacy("project", listProjects(true).map((p) => p.id), oldest);
+    // Les idées générées avant le cloisonnement restent à cette chaîne.
+    db.prepare("UPDATE settings SET key = ? WHERE key = 'ideas' AND NOT EXISTS (SELECT 1 FROM settings WHERE key = ?)").run(`ideas:${oldest}`, `ideas:${oldest}`);
+    log(`cloisonnement : sons, enregistrements et projets existants rangés dans la chaîne « ${s.channels.find((c) => c.id === oldest)?.name ?? oldest} »`);
+  } catch (e) {
+    console.error("[rehook] cloisonnement :", (e as Error).message);
+  }
+  saveSettings({ done: [...s.done, CLOISONNEMENT] });
+}
+
 const port = Number(process.env.PORT ?? 3001);
 app.listen(port, () => {
   console.log(`[rehook] API sur http://localhost:${port}`);
@@ -1058,6 +1098,7 @@ app.listen(port, () => {
   const settings = getSettings();
   scheduleRefresh();
   scheduleUpdateChecks(busy);
+  cloisonnement();
   recoverSounds().catch((e) => console.error("[rehook] reprise des sons :", (e as Error).message));
   try {
     recoverCaptures();

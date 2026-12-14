@@ -31,7 +31,7 @@ ni de contenu interdit par TikTok ; pas de nom de personne privée.`;
 const fmt = (n: number) => new Intl.NumberFormat("fr-FR").format(Math.round(n));
 
 export function lastIdeas(): IdeasResult | null {
-  const row = db.prepare("SELECT value FROM settings WHERE key = 'ideas'").get() as { value: string } | undefined;
+  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(`ideas:${getSettings().activeChannel}`) as { value: string } | undefined;
   if (!row) return null;
   try {
     return JSON.parse(row.value) as IdeasResult;
@@ -88,7 +88,7 @@ export async function generateIdeas(opts: { days?: number; count?: number; theme
     sources: i.basedOn.map((n) => cards[n - 1]).filter(Boolean).map(src),
   }));
   const result: IdeasResult = { at: Math.floor(Date.now() / 1000), days, count, theme, ideas, sourcesCount: cards.length };
-  db.prepare("INSERT INTO settings(key, value) VALUES('ideas', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(result));
+  db.prepare("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(`ideas:${getSettings().activeChannel}`, JSON.stringify(result));
   log(`idées : ${ideas.length} proposées`);
   return result;
 }

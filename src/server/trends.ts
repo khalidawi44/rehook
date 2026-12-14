@@ -1,4 +1,5 @@
 // Tendances de la niche : ce qui marche cette semaine parmi les vidéos virales relevées.
+import { activeChannel } from "./scope.js";
 import { db } from "./db.js";
 import { listCards } from "./metrics.js";
 
@@ -40,6 +41,6 @@ export function trends(days = 7) {
   // Heures de publication des virales (heure locale du serveur)
   const hours = new Array(24).fill(0) as number[];
   for (const c of cards) if (c.postedAt) hours[new Date(c.postedAt * 1000).getHours()]++;
-  const alerts = (db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE created_at > ?").get(Math.floor(Date.now() / 1000) - days * 86400) as { n: number }).n;
+  const alerts = (db.prepare("SELECT COUNT(*) AS n FROM alerts al JOIN videos v ON v.id = al.video_id WHERE al.created_at > ? AND v.channel_id = ?").get(Math.floor(Date.now() / 1000) - days * 86400, activeChannel()) as { n: number }).n;
   return { days, virals: cards.length, topTags, topAccounts, medianDurationS: median, durationBuckets: buckets, hours, alerts };
 }

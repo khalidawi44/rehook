@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { MoveTo } from "./MoveTo";
 import { api, type MusicTrack } from "../api";
 import { inputCls } from "./Modal";
 
@@ -229,12 +230,13 @@ export const SoundStudio: React.FC<{ notify: (m: string) => void }> = ({ notify 
             </div>
             <div className="flex shrink-0 flex-col gap-1">
               <a href={t.url} download={t.file} className="rounded-lg border border-green-700 px-2 py-1 text-center text-xs text-green-300 hover:bg-green-950">⬇️ Fichier</a>
+              <MoveTo kind="music" id={t.file} onMoved={load} notify={notify} />
               <button onClick={() => remove(t)} className="rounded-lg border border-red-900 px-2 py-1 text-xs text-red-300 hover:bg-red-950">Supprimer</button>
             </div>
           </li>
         ))}
       </ul>
-      <p className="text-[11px] text-zinc-500">Les sons sont rangés dans le dossier data\public\music de Rehook et apparaissent dans « Musiques » du Montage. À n'utiliser que pour des sons que tu as le droit d'enregistrer.</p>
+      <p className="text-[11px] text-zinc-500">Chaque chaîne a ses sons : ceux-ci sont ceux de la chaîne active, et apparaissent dans « Musiques » du Montage. À n'utiliser que pour des sons que tu as le droit d'enregistrer.</p>
     </section>
   );
 };

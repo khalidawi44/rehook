@@ -125,9 +125,10 @@ export function listAlerts(limit = 100) {
     .prepare(
       `SELECT al.*, v.caption AS v_caption, v.url AS v_url, v.cover_file AS v_cover_file, v.cover_url AS v_cover_url, a.handle AS a_handle
        FROM alerts al JOIN videos v ON v.id = al.video_id JOIN accounts a ON a.id = v.account_id
+       WHERE v.channel_id = ?
        ORDER BY al.created_at DESC LIMIT ?`,
     )
-    .all(limit)
+    .all(getSettings().activeChannel, limit)
     .map((r) => {
       const row = r as AlertRow & { v_caption: string; v_url: string; v_cover_file: string | null; v_cover_url: string | null; a_handle: string };
       const { v_caption, v_url, v_cover_file, v_cover_url, a_handle, ...al } = row;
@@ -136,10 +137,11 @@ export function listAlerts(limit = 100) {
 }
 
 export function unseenCount(): number {
-  return (db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE seen = 0").get() as { n: number }).n;
+  // Seulement les alertes de la chaîne active : une chaîne neuve n'en a aucune.
+  return (db.prepare("SELECT COUNT(*) AS n FROM alerts al JOIN videos v ON v.id = al.video_id WHERE al.seen = 0 AND v.channel_id = ?").get(getSettings().activeChannel) as { n: number }).n;
 }
 
 export function markSeen(id?: number) {
   if (id) db.prepare("UPDATE alerts SET seen = 1 WHERE id = ?").run(id);
-  else db.prepare("UPDATE alerts SET seen = 1").run();
+  else db.prepare("UPDATE alerts SET seen = 1 WHERE video_id IN (SELECT id FROM videos WHERE channel_id = ?)").run(getSettings().activeChannel);
 }

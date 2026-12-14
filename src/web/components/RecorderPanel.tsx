@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { MoveTo } from "./MoveTo";
 import { api, fmtDuration, timeAgo, type Capture } from "../api";
 import { Field, inputCls } from "./Modal";
 import { sendToMontage } from "../montageQueue";
@@ -578,6 +579,7 @@ export const RecorderPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
                   <div className="mt-1 flex flex-wrap gap-1">
                     <button onClick={() => sendToMontage({ source: { kind: "capture", id: c.id }, name: c.name, url: c.url, durationS: c.durationS })} className="rounded-lg border border-green-700 px-2 py-0.5 text-xs text-green-300 hover:bg-green-950">✂️ Montage</button>
                     <a href={c.url} download className="rounded-lg border border-zinc-700 px-2 py-0.5 text-xs hover:bg-zinc-800">{c.state ? "WebM" : "MP4"}</a>
+                    <MoveTo kind="capture" id={c.id} onMoved={loadCaptures} notify={notify} />
                     <button onClick={() => remove(c)} className="rounded-lg border border-red-900 px-2 py-0.5 text-xs text-red-300 hover:bg-red-950">Supprimer</button>
                   </div>
                 </div>

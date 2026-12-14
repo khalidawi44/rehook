@@ -1,4 +1,5 @@
 // File d'attente des recréations : une tâche à la fois, étapes visibles dans l'UI.
+import { activeChannel } from "../scope.js";
 import fs from "node:fs";
 import path from "node:path";
 import { db, now, type AccountRow, type JobRow, type SnapshotRow, type VideoRow } from "../db.js";
@@ -233,9 +234,9 @@ export function listJobs(): (JobRow & { video: { id: number; caption: string; co
   const rows = db
     .prepare(
       `SELECT j.*, v.caption AS v_caption, v.cover_file AS v_cover_file, v.cover_url AS v_cover_url, a.handle AS a_handle
-       FROM jobs j JOIN videos v ON v.id = j.video_id JOIN accounts a ON a.id = v.account_id ORDER BY j.id DESC LIMIT 100`,
+       FROM jobs j JOIN videos v ON v.id = j.video_id JOIN accounts a ON a.id = v.account_id WHERE v.channel_id = ? ORDER BY j.id DESC LIMIT 100`,
     )
-    .all() as (JobRow & { v_caption: string; v_cover_file: string | null; v_cover_url: string | null; a_handle: string })[];
+    .all(activeChannel()) as (JobRow & { v_caption: string; v_cover_file: string | null; v_cover_url: string | null; a_handle: string })[];
   return rows.map(({ v_caption, v_cover_file, v_cover_url, a_handle, ...j }) => ({
     ...j,
     video: { id: j.video_id, caption: v_caption, cover: v_cover_file ? `/covers/${v_cover_file}` : v_cover_url, handle: a_handle },

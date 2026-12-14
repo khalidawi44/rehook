@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../api";
 import { inputCls } from "./Modal";
 import { IS_STATIC } from "../staticApi";
 import { SoundStudio } from "./SoundStudio";
@@ -6,7 +7,7 @@ import { SoundStudio } from "./SoundStudio";
 // Studio du téléphone : sons et enregistrements d'écran gardés sur l'appareil (base locale du navigateur),
 // nommés, illustrés par une image. Aucun serveur : ça marche aussi dans la version en ligne.
 
-type Item = { id: string; kind: "son" | "ecran"; name: string; blob: Blob; mime: string; image: Blob | null; durationS: number; createdAt: number; draft?: boolean };
+type Item = { channel?: string; id: string; kind: "son" | "ecran"; name: string; blob: Blob; mime: string; image: Blob | null; durationS: number; createdAt: number; draft?: boolean };
 
 const DB = "rehook-studio";
 const open = (): Promise<IDBDatabase> =>
@@ -120,12 +121,23 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
     return urls.current.get(b)!;
   };
 
+  // Chaque chaîne a ses sons et ses enregistrements. Ce qui date d'avant le cloisonnement va à la première chaîne.
+  const chRef = useRef<{ active: string; first: string }>({ active: "", first: "" });
+  const [chans, setChans] = useState<{ id: string; name: string }[]>([]);
   const load = useCallback(async () => {
     try {
+      if (!chRef.current.active) {
+        const c = await api.channels().catch(() => null);
+        if (c) {
+          chRef.current = { active: c.active, first: c.channels[0]?.id ?? c.active };
+          setChans(c.channels.filter((x) => x.id !== c.active));
+        }
+      }
+      for (const i of (await allItems()).filter((x) => !x.channel && chRef.current.first)) await putItem({ ...i, channel: chRef.current.first });
       const list = await allItems();
       // Un enregistrement coupé net (page fermée, batterie) : on le retrouve tel qu'il était.
       for (const i of list.filter((x) => x.draft)) await putItem({ ...i, draft: false, name: i.name + " (récupéré)" });
-      setItems((await allItems()).sort((a, b) => b.createdAt - a.createdAt));
+      setItems((await allItems()).filter((i) => !chRef.current.active || i.channel === chRef.current.active).sort((a, b) => b.createdAt - a.createdAt));
     } catch (e) {
       notify("Stockage local indisponible : " + (e as Error).message);
     }
@@ -158,7 +170,7 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
     const startedAt = Date.now();
     const type = mime || rec.mimeType || "audio/mp4";
     const save = (draft: boolean) =>
-      putItem({ id, kind: "son", name: label, blob: new Blob(chunks, { type }), mime: type, image: null, durationS: (Date.now() - startedAt) / 1000, createdAt, draft });
+      putItem({ channel: chRef.current.active, id, kind: "son", name: label, blob: new Blob(chunks, { type }), mime: type, image: null, durationS: (Date.now() - startedAt) / 1000, createdAt, draft });
     rec.ondataavailable = (e) => {
       if (!e.data.size) return;
       chunks.push(e.data);
@@ -226,7 +238,7 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
       try {
         const base = name.trim() || f.name.replace(/\.[^.]+$/, "") || `${kind}-${stamp()}`;
         const meta = kind === "ecran" ? await videoThumb(f) : { image: null, durationS: 0 };
-        await putItem({ id: newId(), kind, name: base, blob: f, mime: f.type || (kind === "ecran" ? "video/mp4" : "audio/mp4"), image: meta.image, durationS: meta.durationS, createdAt: Math.floor(Date.now() / 1000) });
+        await putItem({ channel: chRef.current.active, id: newId(), kind, name: base, blob: f, mime: f.type || (kind === "ecran" ? "video/mp4" : "audio/mp4"), image: meta.image, durationS: meta.durationS, createdAt: Math.floor(Date.now() / 1000) });
         notify(`« ${base} » gardé sur l'appareil.`);
       } catch (e) {
         notify("Import impossible : " + (e as Error).message);
@@ -241,7 +253,7 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
     setBusy("Extraction du son");
     try {
       const { wav, durationS } = await extractAudio(i.blob);
-      await putItem({ id: newId(), kind: "son", name: `${i.name} (son)`, blob: wav, mime: "audio/wav", image: i.image, durationS, createdAt: Math.floor(Date.now() / 1000) });
+      await putItem({ channel: chRef.current.active, id: newId(), kind: "son", name: `${i.name} (son)`, blob: wav, mime: "audio/wav", image: i.image, durationS, createdAt: Math.floor(Date.now() / 1000) });
       notify("Son extrait et gardé dans « Mes sons ».");
       load();
     } catch {
@@ -299,6 +311,12 @@ export const StudioPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
                   <button onClick={() => share(i)} className={btn + " border-green-700 text-green-300"}>⬇️ Enregistrer dans le téléphone</button>
                   <button onClick={() => rename(i)} className={btn}>Renommer</button>
                   {kind === "ecran" ? <button onClick={() => toSound(i)} disabled={!!busy} className={btn}>🎵 Extraire le son</button> : null}
+                  {chans.length ? (
+                    <select value="" onChange={async (e) => { if (!e.target.value) return; await putItem({ ...i, channel: e.target.value }); notify("Déplacé dans l'autre chaîne."); load(); }} className="rounded-lg border border-zinc-700 bg-zinc-900 px-1 py-1 text-xs text-zinc-300">
+                      <option value="">↪ Chaîne…</option>
+                      {chans.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  ) : null}
                   <button onClick={() => remove(i)} className={btn + " border-red-900 text-red-300"}>Supprimer</button>
                 </div>
               </div>

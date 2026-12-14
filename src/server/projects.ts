@@ -1,4 +1,5 @@
 // Projets de montage : sauvegarde automatique et reprise plus tard (data/projects/*.json).
+import { inActiveChannel } from "./scope.js";
 import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./paths.js";
@@ -10,7 +11,7 @@ export type Project = { id: string; name: string; updatedAt: number; state: unkn
 
 const file = (id: string) => path.join(DIR, `${path.basename(id).replace(/[^\w-]/g, "")}.json`);
 
-export function listProjects(): Omit<Project, "state">[] {
+export function listProjects(all = false): Omit<Project, "state">[] {
   return fs
     .readdirSync(DIR)
     .filter((f) => f.endsWith(".json"))
@@ -23,6 +24,7 @@ export function listProjects(): Omit<Project, "state">[] {
       }
     })
     .filter((p): p is Omit<Project, "state"> => !!p)
+    .filter((p) => all || inActiveChannel("project", [p], (x) => x.id).length > 0)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
