@@ -264,7 +264,8 @@ export const arKey = (text: string) => createHash("sha1").update(text.normalize(
 async function speakArabic(text: string, out: string) {
   const cached = ["wav", "mp3"].map((e) => path.join(VOIX_AR_DIR, `${arKey(text)}.${e}`)).find((f) => fs.existsSync(f));
   if (cached) {
-    await ffmpeg(["-i", cached, "-af", "silenceremove=start_periods=1:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_threshold=-42dB,areverse,loudnorm=I=-16:TP=-1.5", "-ar", "44100", "-ac", "1", "-b:a", "160k", out]);
+    // Les longues pauses à l'intérieur de la phrase sont ramenées à 0,08 s pour un débit continu.
+    await ffmpeg(["-i", cached, "-af", "silenceremove=start_periods=1:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_threshold=-42dB,areverse,silenceremove=stop_periods=-1:stop_duration=0.12:stop_threshold=-40dB:stop_silence=0.08,loudnorm=I=-16:TP=-1.5", "-ar", "44100", "-ac", "1", "-b:a", "160k", out]);
     return;
   }
   // Repli : voix arabe d'Edge (timbre différent). Signalé dans le journal du rendu.
