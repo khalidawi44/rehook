@@ -564,6 +564,13 @@ const TextSchema = z.object({
   color: z.string().max(9),
   font: z.string().max(60),
   animation: z.enum(["none", "pop", "fade"]),
+  outlineColor: z.string().max(9).optional(),
+  outlineSize: z.number().min(0).max(40).optional(),
+  bg: z.object({ color: z.string().max(9), opacity: z.number().min(0).max(1) }).nullable().optional(),
+  shadow: z.boolean().optional(),
+  rotate: z.number().min(-180).max(180).optional(),
+  italic: z.boolean().optional(),
+  upper: z.boolean().optional(),
 });
 const MontageSchema = z.object({
   name: z.string().max(80).optional(),

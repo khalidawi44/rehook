@@ -39,6 +39,18 @@ export type TextItem = {
   color: string;
   font: string;
   animation: "none" | "pop" | "fade";
+  /** Contour : couleur et épaisseur (en pixels pour une vidéo de 1920 de haut). */
+  outlineColor?: string;
+  outlineSize?: number;
+  /** Fond derrière le texte (étiquette) : couleur et opacité de 0 à 1. */
+  bg?: { color: string; opacity: number } | null;
+  shadow?: boolean;
+  /** Rotation en degrés, sens des aiguilles d'une montre. */
+  rotate?: number;
+  italic?: boolean;
+  upper?: boolean;
+  /** Présent du début à la fin du montage. */
+  full?: boolean;
 };
 
 export const DEFAULT_STYLE: SubtitleStyle = {
@@ -227,6 +239,7 @@ export function buildAss(opts: { width: number; height: number; cues: Cue[]; sty
   const posTag = yPos !== null ? `{\\pos(${Math.round(W / 2)},${yPos})}` : "";
   const outline = Math.max(1, Math.round(4 * scale));
   const shadow = Math.round(3 * scale);
+  const styles: string[] = [];
   const lines: string[] = [
     "[Script Info]",
     "ScriptType: v4.00+",
@@ -292,13 +305,28 @@ export function buildAss(opts: { width: number; height: number; cues: Cue[]; sty
     const pop = `{\\fad(80,80)}`;
     lines.push(`Dialogue: 0,${assTime(start)},${assTime(end)},Sub,,0,0,0,,${posTag}${pop}${text}`);
   }
-  for (const t of texts) {
-    if (!t.text.trim() || t.end <= t.start) continue;
+  const textLines: string[] = [];
+  texts.forEach((t, n) => {
+    if (!t.text.trim() || t.end <= t.start) return;
     const x = Math.round(t.x * W);
     const y = Math.round(t.y * H);
     const fs = Math.round(t.size * scale);
+    // Un style par texte : police, contour ou étiquette de fond, ombre, rotation.
+    const box = !!t.bg;
+    const bord = box ? Math.max(2, Math.round(fs * 0.22)) : Math.max(0, Math.round((t.outlineSize ?? 4) * scale));
+    const lineCol = box ? assColor(t.bg!.color, Math.round((1 - Math.max(0, Math.min(1, t.bg!.opacity))) * 255)) : assColor(t.outlineColor ?? "#000000");
+    const shad = t.shadow === false || box ? 0 : shadow;
+    const name = `T${n}`;
+    styles.push(
+      `Style: ${name},${(t.font || style.font).replace(/,/g, " ")},${fs},${assColor(t.color)},${assColor(t.color)},${lineCol},${assColor("#000000", 0x40)},-1,${t.italic ? -1 : 0},0,0,100,100,0,${-(t.rotate ?? 0)},${box ? 3 : 1},${bord},${shad},5,${margin},${margin},0,1`,
+    );
     const anim = t.animation === "pop" ? `{\\t(0,150,\\fscx100\\fscy100)\\fscx60\\fscy60}` : t.animation === "fade" ? `{\\fad(250,250)}` : "";
-    lines.push(`Dialogue: 1,${assTime(t.start)},${assTime(t.end)},Txt,,0,0,0,,{\\pos(${x},${y})\\fn${t.font || style.font}\\fs${fs}\\1c${assColor(t.color)}}${anim}${esc(t.text)}`);
-  }
+    const txt = t.upper ? t.text.toLocaleUpperCase("fr-FR") : t.text;
+    textLines.push(`Dialogue: 1,${assTime(t.start)},${assTime(t.end)},${name},,0,0,0,,{\\pos(${x},${y})}${anim}${esc(txt)}`);
+  });
+  // Les styles des textes vont dans la section des styles, avant les événements.
+  const at = lines.findIndex((l) => l.startsWith("Style: Txt,"));
+  lines.splice(at + 1, 0, ...styles);
+  lines.push(...textLines);
   return lines.join("\n") + "\n";
 }

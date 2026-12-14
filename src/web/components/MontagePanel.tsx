@@ -143,6 +143,17 @@ const TRANSITIONS = [
 
 const DEFAULT_STYLE: SubtitleStyle = { mode: "karaoke", position: "bottom", size: 84, font: "Anton", color: "#ffffff", highlight: "#facc15", outline: "#000000", box: false, uppercase: true, maxWords: 4, animation: "pop", emojis: false };
 const FONTS = ["Anton", "Permanent Marker", "Rubik Spray Paint", "Lobster"];
+// Part de la hauteur de ligne occupée par le corps de la lettre, par police (mesuré dans les fichiers de police).
+const FONT_K: Record<string, number> = { Anton: 0.577, Lobster: 0.671, "Permanent Marker": 0.701, "Rubik Spray Paint": 0.707 };
+// Styles de texte tout prêts.
+const TEXT_LOOKS: { label: string; look: Partial<TextItem> }[] = [
+  { label: "Titre blanc", look: { color: "#ffffff", outlineColor: "#000000", outlineSize: 6, upper: true, size: 150 } },
+  { label: "Jaune punchy", look: { color: "#facc15", outlineColor: "#000000", outlineSize: 8, upper: true, size: 170 } },
+  { label: "Étiquette noire", look: { color: "#ffffff", bg: { color: "#000000", opacity: 1 }, size: 100 } },
+  { label: "Étiquette blanche", look: { color: "#000000", bg: { color: "#ffffff", opacity: 1 }, size: 100 } },
+  { label: "Signature", look: { font: "Lobster", color: "#ffffff", outlineSize: 3, size: 90, y: 0.9, x: 0.5 } },
+  { label: "Tag", look: { font: "Permanent Marker", color: "#ff4d4d", outlineColor: "#ffffff", outlineSize: 5, rotate: -6, size: 140 } },
+];
 
 type Template = {
   key: string;
@@ -860,8 +871,40 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   };
   const updateCue = (id: string, patch: Partial<Cue>) => setCues((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   const addCue = () => setCues((cs) => [...cs, { id: uid(), start: head, end: Math.min(total || head + 2, head + 2), text: "Nouveau texte", words: [] }].sort((a, b) => a.start - b.start));
-  const addText = () =>
-    setTexts((ts) => [...ts, { id: uid(), text: "Titre", start: head, end: Math.min(total || head + 3, head + 3), x: 0.5, y: 0.25, size: 80, color: "#ffffff", font: "Anton", animation: "pop" }]);
+  const addText = (look: Partial<TextItem> = {}) => {
+    const id = uid();
+    setTexts((ts) => [...ts, { id, text: "Ton texte", start: 0, end: Math.round((total || 3) * 10) / 10, full: true, x: 0.5, y: 0.25, size: 130, color: "#ffffff", font: "Anton", animation: "none", outlineColor: "#000000", outlineSize: 4, shadow: true, ...look }]);
+    setSelText(id);
+  };
+  const [selText, setSelText] = useState("");
+  // Un texte « sur toute la vidéo » suit la durée du montage.
+  useEffect(() => {
+    if (total <= 0) return;
+    if (texts.some((t) => t.full && (t.start !== 0 || Math.abs(t.end - total) > 0.05))) setTexts((list) => list.map((t) => (t.full ? { ...t, start: 0, end: Math.round(total * 10) / 10 } : t)));
+  }, [total, texts]);
+  // Déplacer un texte sur l'aperçu, ou le grossir en tirant son point vert.
+  const dragText = (e: React.PointerEvent<HTMLElement>, t: TextItem, mode: "move" | "size") => {
+    e.preventDefault();
+    e.stopPropagation();
+    const box = (e.currentTarget.closest("[data-preview]") as HTMLElement | null)?.getBoundingClientRect();
+    if (!box) return;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - sx) / box.width;
+      const dy = (ev.clientY - sy) / box.height;
+      setTexts((list) => list.map((x) => (x.id !== t.id ? x : mode === "move" ? { ...x, x: clamp(t.x + dx, 0.02, 0.98), y: clamp(t.y + dy, 0.02, 0.98) } : { ...x, size: Math.round(clamp(t.size * (1 + (dx + dy) * 2), 14, 400)) })));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    setSelText(t.id);
+    setTool("texts");
+  };
   const updateText = (id: string, patch: Partial<TextItem>) => setTexts((ts) => ts.map((t) => (t.id === id ? { ...t, ...patch } : t)));
 
   // Aperçu des sous-titres et textes au temps courant.
@@ -1135,7 +1178,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
         <div className={`grid gap-3 ${bigPreview || out.w > out.h ? "" : "lg:grid-cols-[auto_1fr]"}`}>
           {/* Écran large : l'aperçu reste collé en haut quand on descend dans les réglages. */}
           <div className={`lg:sticky lg:top-0 lg:z-10 lg:bg-[#0b0b10] lg:py-1 ${out.w > out.h ? "" : "self-start"}`}>
-          <div data-preview className="relative mx-auto max-w-full rounded-xl border border-zinc-800 bg-black" style={out.w > out.h ? { width: "100%", maxWidth: `calc(${bigPreview ? 78 : 34}vh * ${out.w / out.h})`, aspectRatio: `${out.w} / ${out.h}` } : { height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "52vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
+          <div data-preview className="relative mx-auto max-w-full [container-type:size] rounded-xl border border-zinc-800 bg-black" style={out.w > out.h ? { width: "100%", maxWidth: `calc(${bigPreview ? 78 : 34}vh * ${out.w / out.h})`, aspectRatio: `${out.w} / ${out.h}` } : { height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "52vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
             <video
               ref={videoRef}
               playsInline
@@ -1241,15 +1284,40 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                 {style.emojis ? <span>{activeCue.text.match(/(argent|amour|rire|feu|peur|choc|police|maman|papa|chat|chien|secret|regarde)/i) ? "✨" : ""}</span> : null}
               </div>
             ) : null}
-            {activeTexts.map((t) => (
-              <div
-                key={t.id}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 whitespace-pre text-center font-bold"
-                style={{ left: `${t.x * 100}%`, top: `${t.y * 100}%`, fontFamily: "Anton, Impact, sans-serif", fontSize: t.size * previewScale, color: t.color, textShadow: "0 0 6px #000, 0 2px 0 #000" }}
-              >
-                {t.text}
-              </div>
-            ))}
+            {activeTexts.map((t) => {
+              const em = (px: number) => `${(px / 1920) * 100}cqh`;
+              const o = t.bg ? 0 : (t.outlineSize ?? 4);
+              // L'export mesure la taille sur la hauteur de ligne de la police, pas sur la lettre : même règle ici, pour que l'aperçu soit fidèle.
+              const k = FONT_K[t.font] ?? 0.6;
+              return (
+                <div
+                  key={t.id}
+                  data-text
+                  onPointerDown={(e) => dragText(e, t, "move")}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  title="Glisse pour déplacer, tire le point vert pour grossir"
+                  className={`group absolute cursor-move touch-none select-none whitespace-pre text-center font-bold outline-1 outline-dashed ${selText === t.id ? "outline-green-400" : "outline-transparent hover:outline-green-400"}`}
+                  style={{
+                    left: `${t.x * 100}%`,
+                    top: `${t.y * 100}%`,
+                    transform: `translate(-50%, -50%) rotate(${t.rotate ?? 0}deg)`,
+                    fontFamily: `"${t.font || "Anton"}", Impact, sans-serif`,
+                    fontStyle: t.italic ? "italic" : undefined,
+                    fontSize: em(t.size * k),
+                    lineHeight: 1 / k,
+                    color: t.color,
+                    WebkitTextStroke: o ? `${em(o * 2)} ${t.outlineColor ?? "#000000"}` : undefined,
+                    paintOrder: "stroke fill",
+                    textShadow: t.shadow === false || t.bg ? undefined : `${em(3)} ${em(3)} 0 rgba(0,0,0,0.75)`,
+                    background: t.bg ? `color-mix(in srgb, ${t.bg.color} ${Math.round(t.bg.opacity * 100)}%, transparent)` : undefined,
+                    padding: t.bg ? em(t.size * 0.22) : undefined,
+                  }}
+                >
+                  {t.upper ? t.text.toLocaleUpperCase("fr-FR") : t.text}
+                  <span onPointerDown={(e) => dragText(e, t, "size")} className={`absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-black bg-green-400 ${selText === t.id ? "" : "opacity-0 group-hover:opacity-100"}`} />
+                </div>
+              );
+            })}
           </div>
           </div>
           <div className="min-w-0 space-y-2">
@@ -1442,33 +1510,73 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
 
               {tool === "texts" ? (
                 <div className="space-y-2">
-                  <button onClick={addText} className="rounded-lg bg-green-500 px-3 py-1.5 text-xs font-semibold text-black hover:bg-green-400">+ Texte au curseur</button>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button onClick={() => addText()} className="rounded-lg bg-green-500 px-3 py-2 text-sm font-semibold text-black hover:bg-green-400">＋ Ajouter un texte</button>
+                    <span className="ml-1 text-xs text-zinc-500">ou un style tout prêt :</span>
+                    {TEXT_LOOKS.map((l) => (
+                      <button key={l.label} onClick={() => addText(l.look)} className="rounded-lg border border-zinc-700 px-2 py-1.5 text-xs hover:bg-zinc-800">{l.label}</button>
+                    ))}
+                  </div>
                   {texts.map((t) => (
-                    <div key={t.id} className="space-y-1 rounded-lg border border-zinc-800 p-2">
+                    <div key={t.id} onPointerDown={() => setSelText(t.id)} className={`space-y-2 rounded-lg border p-2 ${selText === t.id ? "border-green-500" : "border-zinc-800"}`}>
                       <div className="flex gap-1">
-                        <input value={t.text} onChange={(e) => updateText(t.id, { text: e.target.value })} className={inputCls + " flex-1"} />
-                        <button onClick={() => setTexts((ts) => ts.filter((x) => x.id !== t.id))} className="px-2 text-xs text-red-300">✕</button>
+                        <textarea value={t.text} rows={Math.min(4, t.text.split("\n").length)} onChange={(e) => updateText(t.id, { text: e.target.value })} placeholder="Ton texte (Entrée pour aller à la ligne)" className={inputCls + " flex-1"} />
+                        <div className="flex flex-col gap-1">
+                          <button onClick={() => setTexts((ts) => [...ts, { ...t, id: uid(), y: Math.min(0.95, t.y + 0.08) }])} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800" title="Dupliquer">⧉</button>
+                          <button onClick={() => setTexts((ts) => ts.filter((x) => x.id !== t.id))} className="rounded-lg border border-red-900 px-2 py-1 text-xs text-red-300" title="Supprimer">✕</button>
+                        </div>
                       </div>
-                      <div className="grid grid-cols-3 gap-1 sm:grid-cols-6">
-                        <input type="number" step="0.1" title="Début" value={t.start.toFixed(1)} onChange={(e) => updateText(t.id, { start: Number(e.target.value) })} className={inputCls} />
-                        <input type="number" step="0.1" title="Fin" value={t.end.toFixed(1)} onChange={(e) => updateText(t.id, { end: Number(e.target.value) })} className={inputCls} />
-                        <input type="number" min={10} max={300} title="Taille" value={t.size} onChange={(e) => updateText(t.id, { size: Number(e.target.value) })} className={inputCls} />
-                        <input type="color" title="Couleur" value={t.color} onChange={(e) => updateText(t.id, { color: e.target.value })} className="h-9 w-full" />
-                        <select value={t.animation} onChange={(e) => updateText(t.id, { animation: e.target.value as TextItem["animation"] })} className={inputCls}>
-                          <option value="pop">Pop</option>
-                          <option value="fade">Fondu</option>
-                          <option value="none">Fixe</option>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <Field label="Police">
+                          <select value={t.font} onChange={(e) => updateText(t.id, { font: e.target.value })} className={inputCls} style={{ fontFamily: `"${t.font}"` }}>
+                            {FONTS.map((f) => <option key={f} value={f} style={{ fontFamily: `"${f}"` }}>{f}</option>)}
+                          </select>
+                        </Field>
+                        <Field label={`Taille ${t.size}`}><input type="range" min={30} max={400} value={t.size} onChange={(e) => updateText(t.id, { size: Number(e.target.value) })} className="w-full accent-green-500" /></Field>
+                        <Field label="Couleur du texte"><input type="color" value={t.color} onChange={(e) => updateText(t.id, { color: e.target.value })} className="h-9 w-full" /></Field>
+                        <Field label={`Rotation ${t.rotate ?? 0}°`}><input type="range" min={-45} max={45} value={t.rotate ?? 0} onChange={(e) => updateText(t.id, { rotate: Number(e.target.value) })} className="w-full accent-green-500" /></Field>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+                        <label className="flex items-center gap-1">
+                          <input type="checkbox" checked={!t.bg && (t.outlineSize ?? 4) > 0} disabled={!!t.bg} onChange={(e) => updateText(t.id, { outlineSize: e.target.checked ? 4 : 0 })} className="accent-green-500" /> Contour
+                          {!t.bg && (t.outlineSize ?? 4) > 0 ? <><input type="color" value={t.outlineColor ?? "#000000"} onChange={(e) => updateText(t.id, { outlineColor: e.target.value })} className="h-6 w-8" /><input type="range" min={1} max={16} value={t.outlineSize ?? 4} onChange={(e) => updateText(t.id, { outlineSize: Number(e.target.value) })} className="w-20 accent-green-500" /></> : null}
+                        </label>
+                        <label className="flex items-center gap-1">
+                          <input type="checkbox" checked={!!t.bg} onChange={(e) => updateText(t.id, { bg: e.target.checked ? { color: "#000000", opacity: 1 } : null })} className="accent-green-500" /> Fond (étiquette)
+                          {t.bg ? <><input type="color" value={t.bg.color} onChange={(e) => updateText(t.id, { bg: { ...t.bg!, color: e.target.value } })} className="h-6 w-8" /><span className="text-zinc-400">opacité</span><input type="range" min={0.2} max={1} step={0.05} value={t.bg.opacity} onChange={(e) => updateText(t.id, { bg: { ...t.bg!, opacity: Number(e.target.value) } })} className="w-20 accent-green-500" /></> : null}
+                        </label>
+                        <label className="flex items-center gap-1"><input type="checkbox" checked={t.shadow !== false && !t.bg} disabled={!!t.bg} onChange={(e) => updateText(t.id, { shadow: e.target.checked })} className="accent-green-500" /> Ombre</label>
+                        <label className="flex items-center gap-1"><input type="checkbox" checked={!!t.upper} onChange={(e) => updateText(t.id, { upper: e.target.checked })} className="accent-green-500" /> MAJUSCULES</label>
+                        <label className="flex items-center gap-1"><input type="checkbox" checked={!!t.italic} onChange={(e) => updateText(t.id, { italic: e.target.checked })} className="accent-green-500" /> Penché</label>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <label className="flex items-center gap-1"><input type="checkbox" checked={!!t.full} onChange={(e) => updateText(t.id, e.target.checked ? { full: true, start: 0, end: Math.round((total || 3) * 10) / 10 } : { full: false })} className="accent-green-500" /> Sur toute la vidéo</label>
+                        {!t.full ? (
+                          <>
+                            <span className="text-zinc-400">de</span>
+                            <input type="number" step="0.1" min={0} value={t.start.toFixed(1)} onChange={(e) => updateText(t.id, { start: Number(e.target.value) })} className={inputCls + " w-20"} />
+                            <span className="text-zinc-400">à</span>
+                            <input type="number" step="0.1" min={0} value={t.end.toFixed(1)} onChange={(e) => updateText(t.id, { end: Number(e.target.value) })} className={inputCls + " w-20"} />
+                            <span className="text-zinc-400">s</span>
+                          </>
+                        ) : null}
+                        <button onClick={() => updateText(t.id, { full: false, start: Math.round(head * 10) / 10, end: Math.max(t.end, Math.round(head * 10) / 10 + 0.5) })} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800" title="Le texte apparaît à l'endroit du curseur">⇤ apparaît ici</button>
+                        <button onClick={() => updateText(t.id, { full: false, end: Math.round(head * 10) / 10 })} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800" title="Le texte disparaît à l'endroit du curseur">disparaît ici ⇥</button>
+                        <select value={t.animation} onChange={(e) => updateText(t.id, { animation: e.target.value as TextItem["animation"] })} className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1" title="Arrivée du texte">
+                          <option value="none">Arrivée : fixe</option>
+                          <option value="pop">Arrivée : pop</option>
+                          <option value="fade">Arrivée : fondu</option>
                         </select>
-                        <select value={`${t.x},${t.y}`} onChange={(e) => { const [x, y] = e.target.value.split(",").map(Number); updateText(t.id, { x, y }); }} className={inputCls}>
-                          <option value="0.5,0.15">Haut</option>
-                          <option value="0.5,0.25">Haut centré</option>
-                          <option value="0.5,0.5">Centre</option>
-                          <option value="0.5,0.75">Bas</option>
+                        <select value="" onChange={(e) => { const [x, y] = e.target.value.split(",").map(Number); if (!Number.isNaN(y)) updateText(t.id, { x, y }); }} className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1">
+                          <option value="">Placer…</option>
+                          <option value="0.5,0.12">En haut</option>
+                          <option value="0.5,0.5">Au centre</option>
+                          <option value="0.5,0.85">En bas</option>
                         </select>
                       </div>
                     </div>
                   ))}
-                  {!texts.length ? <p className="text-xs text-zinc-500">Titres, accroches, mentions : chaque texte a son moment, sa taille, sa couleur et une petite animation.</p> : null}
+                  <p className="text-xs text-zinc-500">{texts.length ? "Sur l'aperçu : glisse un texte pour le déplacer, tire son point vert pour le grossir. Place le curseur de la timeline sur le moment où le texte est visible pour le voir." : "Titres, accroches, pseudo, slogan : ajoute un texte, il se pose sur toute la vidéo. Tu le déplaces ensuite à la souris sur l'aperçu."}</p>
                 </div>
               ) : null}
 
