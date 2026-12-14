@@ -163,3 +163,10 @@ Côté code :
 - Fabrice veut ﷺ et les noms de sourates dits en vrai arabe (R roulé, « Ar-Ra'd »). La voix Rémy (Edge gratuit) refuse l'arabe et la balise <lang> : les passages arabes sont faits par ar-SA-HamedNeural puis recollés.
 - Contrôle à l'écoute automatique (faster-whisper medium) : الرعد, الرحمن, الأنبياء, صلى الله عليه وسلم reconnus ; النبإ mieux reconnu vocalisé (« سُورَةُ النَّبَإِ »).
 - Marquage libre dans un texte : [[Al-Anbiyâ'|الأَنْبِيَاء]] (affiché à gauche, dit à droite).
+
+## Retours de Fabrice du 15/12/2026
+- Règle : la vidéo suit les mots du texte (fleurs, rivières, montagnes, pluie, rochers…). « Plans sur les mots » ajoutés au Studio.
+- Ne pas mettre toujours le même fond : rotation automatique, sourates possibles en fond, fonds importés. Il aime le compte d'où vient « One of the best background nasheed » (@soicey sur TikTok, nom affiché Felipe, vérifié le 15/12/2026).
+- Trop de blanc entre l'arabe et le français : silences coupés, écart 0,06 s.
+- Même timbre pour les deux voix : l'arabe est fait avec Chatterbox multilingue (clone de la voix Rémy) et mis en cache ; repli Edge Hamed si la phrase n'est pas en cache.
+- Vidéos libres : Wikimedia Commons filtré sur domaine public et CC0 (aucune licence avec conditions).

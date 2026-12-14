@@ -5,7 +5,8 @@ import { inputCls } from "./Modal";
 // images NASA sans être vivant, verset récité d'un seul tenant, question, hadith, épisode suivant).
 
 type Clip = { url: string; kind: "video" | "image"; title?: string; thumb?: string | null };
-type Scene = { text: string; onScreen: string; query: string; clip: Clip | null };
+type Beat = { word: string; clip: Clip | null };
+type Scene = { text: string; onScreen: string; query: string; clip: Clip | null; beats?: Beat[] };
 type Form = {
   series: string;
   episode: number;
@@ -24,6 +25,8 @@ type Form = {
   subject: string;
   /** Voix importées : passage (scene-1…, verset, question, hadith, suite, site) vers fichier. */
   imports: Record<string, string>;
+  /** Fond sonore sans musique : auto, un fichier, sourate:<récitateur>:<n°> ou aucun. */
+  fond: string;
 };
 type VoixFile = { name: string; url: string; size: number };
 type ClipFile = { name: string; url: string; title?: string; source?: string };
@@ -64,6 +67,7 @@ const START: Form = {
   next: "",
   subject: "",
   imports: {},
+  fond: "auto",
 };
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
@@ -94,7 +98,7 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
       const saved = { ...START, ...(JSON.parse(localStorage.getItem(KEY) || "null") ?? {}) } as Form;
       // L'ancienne voix Yves était trop robotique : on passe à la voix naturelle.
       if (saved.voice === "grand-pere" || saved.voice === "grand-pere-doux") saved.voice = "naturelle";
-      return { ...saved, imports: saved.imports ?? {} };
+      return { ...saved, imports: saved.imports ?? {}, fond: saved.fond ?? "auto" };
     } catch {
       return START;
     }
@@ -114,6 +118,27 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
   const [voix, setVoix] = useState<VoixFile[]>([]);
   const [clips, setClips] = useState<ClipFile[]>([]);
   const [clipsFor, setClipsFor] = useState<number | null>(null);
+  const [beatFor, setBeatFor] = useState<string | null>(null);
+  const [fonds, setFonds] = useState<{ name: string; url: string | null }[]>([]);
+  const [fondSura, setFondSura] = useState(1);
+  const loadFonds = () => call<{ files: { name: string; url: string | null }[] }>("/api/miftah/fonds").then((r) => setFonds(r.files)).catch(() => {});
+  useEffect(() => { loadFonds(); }, []);
+  const uploadFond = async (file: File) => {
+    setBusy("fond");
+    try {
+      const r = await fetch(`/api/miftah/fonds?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      const j = (await r.json()) as { name?: string; error?: string };
+      if (!r.ok || !j.name) throw new Error(j.error || `Erreur ${r.status}`);
+      await loadFonds();
+      set({ fond: j.name });
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const clipOf = (c: ClipFile): Clip => ({ url: location.origin + c.url, kind: "video", title: c.source ? `${c.title ?? c.name} : ${c.source}` : c.title ?? c.name, thumb: null });
+  const setBeat = (i: number, k: number, patch: Partial<Beat>) => setScene(i, { beats: (f.scenes[i].beats ?? []).map((b, j) => (j === k ? { ...b, ...patch } : b)) });
   const loadClips = () => call<{ files: ClipFile[] }>("/api/miftah/clips").then((r) => setClips(r.files)).catch(() => {});
   useEffect(() => { loadClips(); }, []);
   const pickClip = (i: number, c: ClipFile) => setScene(i, { clip: { url: location.origin + c.url, kind: "video", title: c.source ? `${c.title ?? c.name} : ${c.source}` : c.title ?? c.name, thumb: null } });
@@ -231,13 +256,22 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
     return () => window.removeEventListener("keydown", k);
   });
 
-  const search = async (i: number, kind: "video" | "image" = "video") => {
+  const [beatQ, setBeatQ] = useState("");
+  const [beatHits, setBeatHits] = useState<Hit[]>([]);
+  const searchFree = async (q: string): Promise<Hit[]> => {
+    const [a, b] = await Promise.all([
+      call<Hit[]>(`/api/miftah/nasa?kind=video&q=${encodeURIComponent(q)}`).catch(() => [] as Hit[]),
+      call<{ hits: (Hit & { license: string; source: string })[] }>(`/api/miftah/commons?q=${encodeURIComponent(q)}`).then((r) => r.hits.map((h) => ({ ...h, title: `${h.title}, ${h.license} : ${h.source}` }))).catch(() => [] as Hit[]),
+    ]);
+    return [...b, ...a];
+  };
+  const search = async (i: number, kind: "video" | "image" | "libre" = "video") => {
     const q = f.scenes[i].query || f.title;
     if (!q) return notify("Écris d'abord une recherche (en anglais, ex : mountains from space)");
     setBusy("nasa" + i);
     try {
       setHits((h) => ({ ...h, [i]: [] }));
-      const r = await call<Hit[]>(`/api/miftah/nasa?kind=${kind}&q=${encodeURIComponent(q)}`);
+      const r = kind === "libre" ? await searchFree(q) : await call<Hit[]>(`/api/miftah/nasa?kind=${kind}&q=${encodeURIComponent(q)}`);
       setHits((h) => ({ ...h, [i]: r }));
       if (!r.length) notify("Aucun résultat NASA pour cette recherche");
     } catch (e) {
@@ -283,7 +317,7 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
     try {
       await call<Job>("/api/miftah/render", {
         method: "POST",
-        body: JSON.stringify({ ...f, scenes: scenes.map((s) => ({ text: s.text, onScreen: s.onScreen, query: s.query, clip: s.clip ? { url: s.clip.url, kind: s.clip.kind, title: s.clip.title } : null })) }),
+        body: JSON.stringify({ ...f, scenes: scenes.map((s) => ({ text: s.text, onScreen: s.onScreen, query: s.query, clip: s.clip ? { url: s.clip.url, kind: s.clip.kind, title: s.clip.title } : null, beats: (s.beats ?? []).filter((b) => b.word.trim() && b.clip).map((b) => ({ word: b.word.trim(), clip: { url: b.clip!.url, kind: b.clip!.kind, title: b.clip!.title } })) })) }),
       });
       notify("Création lancée : suis l'avancement en bas de la page");
       setJobs(await call<Job[]>("/api/miftah/jobs"));
@@ -445,6 +479,7 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
                   <div className="flex gap-1">
                     <input className={inputCls} value={s.query} placeholder="mountains from space" onChange={(e) => setScene(i, { query: e.target.value })} onKeyDown={(e) => e.key === "Enter" && search(i)} />
                     <Btn onClick={() => search(i)} disabled={busy === "nasa" + i}>Vidéos NASA</Btn>
+                    <Btn onClick={() => search(i, "libre")} disabled={busy === "nasa" + i}>Vidéos libres</Btn>
                     <Btn onClick={() => setClipsFor(clipsFor === i ? null : i)}>Mes vidéos</Btn>
                   </div>
                 </Field>
@@ -452,6 +487,51 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
             </div>
             <div className="mt-2">
               {voixRow(`scene-${i + 1}`, "Voix de cette scène")}
+            </div>
+            <div className="mt-2 flex flex-col gap-1 rounded-lg border border-zinc-800 p-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <b className="text-zinc-300">Plans sur les mots</b>
+                <span className="flex-1 text-zinc-500">Quand la voix dit ce mot (fleurs, rivière, pluie…), la vidéo passe à celle choisie.</span>
+                <Btn onClick={() => setScene(i, { beats: [...(s.beats ?? []), { word: "", clip: null }] })}>+ Plan sur un mot</Btn>
+              </div>
+              {(s.beats ?? []).map((b, k) => (
+                <div key={k} className="flex flex-col gap-1 rounded bg-zinc-900 p-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1" placeholder="mot dit (ex. rivière)" value={b.word} onChange={(e) => setBeat(i, k, { word: e.target.value })} />
+                    <span className="text-zinc-400">{b.clip ? `Vidéo : ${(b.clip.title ?? "").split(" : ")[0]}` : "Aucune vidéo choisie"}</span>
+                    {b.word.trim() && !s.text.toLowerCase().includes(b.word.trim().toLowerCase().split(/\s+/)[0]) ? <span className="text-red-400">Ce mot n'est pas dans le texte.</span> : null}
+                    <span className="flex-1" />
+                    <Btn onClick={() => setBeatFor(beatFor === `${i}-${k}` ? null : `${i}-${k}`)}>Choisir la vidéo</Btn>
+                    <Btn tone="stop" onClick={() => setScene(i, { beats: (s.beats ?? []).filter((_, j) => j !== k) })}>Supprimer</Btn>
+                  </div>
+                  {beatFor === `${i}-${k}` ? (
+                    <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap gap-1">
+                      <input className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1" placeholder="recherche en anglais (river, flowers, rain…)" value={beatQ} onChange={(e) => setBeatQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && searchFree(beatQ).then(setBeatHits)} />
+                      <Btn onClick={() => { setBusy("beat"); searchFree(beatQ || b.word).then((r) => { setBeatHits(r); if (!r.length) notify("Aucune vidéo libre trouvée"); }).finally(() => setBusy("")); }} disabled={busy === "beat"}>Chercher (NASA + Wikimedia, domaine public)</Btn>
+                    </div>
+                    {beatHits.length ? (
+                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                        {beatHits.filter((h) => showLiving || !h.living).map((h) => (
+                          <button key={h.id} onClick={() => { setBeat(i, k, { clip: { url: h.url, kind: "video", title: h.title, thumb: h.thumb } }); setBeatFor(null); }} className={`overflow-hidden rounded-lg border text-left text-[11px] ${h.living ? "border-red-600" : "border-zinc-800 hover:border-zinc-500"}`} title={h.title}>
+                            {h.thumb ? <img src={h.thumb} loading="lazy" className="aspect-video w-full object-cover" /> : <div className="aspect-video w-full bg-zinc-800" />}
+                            <div className="line-clamp-2 p-1">{h.living ? "Être vivant possible · " : ""}{h.title}</div>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                      {clips.map((c) => (
+                        <button key={c.name} onClick={() => { setBeat(i, k, { clip: clipOf(c) }); setBeatFor(null); }} className={`overflow-hidden rounded-lg border text-left text-[11px] ${b.clip?.url.endsWith(c.url) ? "border-green-500" : "border-zinc-800 hover:border-zinc-500"}`} title={c.source ?? c.name}>
+                          <video src={c.url + "#t=2"} muted preload="metadata" className="aspect-video w-full bg-zinc-900 object-cover" />
+                          <div className="line-clamp-2 p-1">{c.name.replace(/\.[^.]+$/, "")}</div>
+                        </button>
+                      ))}
+                    </div>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
             </div>
             {s.clip ? (
               <div className="mt-2 flex items-center gap-3 rounded-lg bg-zinc-900 p-2 text-sm">
@@ -519,6 +599,35 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
       </section>
 
       <section className="flex flex-col gap-2 rounded-2xl border border-zinc-800 p-4">
+        <b>Fond sonore sous la narration (jamais de musique)</b>
+        <p className="text-xs text-zinc-400">« Automatique » prend un fond différent de l'épisode précédent. Rien ne joue sous le verset récité.</p>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <select className={inputCls} value={f.fond.startsWith("sourate:") ? "sourate" : f.fond} onChange={(e) => set({ fond: e.target.value === "sourate" ? `sourate:${f.reciter}:${fondSura}` : e.target.value })}>
+            <option value="auto">Automatique (change à chaque épisode)</option>
+            {fonds.map((x) => (
+              <option key={x.name} value={x.name}>
+                {x.name.replace(/\.[^.]+$/, "")}
+              </option>
+            ))}
+            <option value="sourate">Une sourate récitée, très bas</option>
+            <option value="aucun">Aucun fond</option>
+          </select>
+          {f.fond.startsWith("sourate:") ? (
+            <label className="flex items-center gap-1">
+              Sourate n°
+              <input type="number" min={1} max={114} className={inputCls + " w-20"} value={fondSura} onChange={(e) => { const n = Math.max(1, Math.min(114, Number(e.target.value) || 1)); setFondSura(n); set({ fond: `sourate:${f.reciter}:${n}` }); }} />
+              (récitateur choisi plus haut)
+            </label>
+          ) : null}
+          {fonds.find((x) => x.name === f.fond)?.url ? <audio src={fonds.find((x) => x.name === f.fond)!.url!} controls className="h-8" /> : null}
+          <label className="cursor-pointer rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:border-zinc-500">
+            {busy === "fond" ? "Envoi…" : "Importer un fond"}
+            <input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" className="hidden" onChange={(e) => { const fl = e.target.files?.[0]; e.target.value = ""; if (fl) uploadFond(fl); }} />
+          </label>
+        </div>
+      </section>
+
+      <section className="flex flex-col gap-2 rounded-2xl border border-zinc-800 p-4">
         <b>Voix importées (facultatif)</b>
         <p className="text-xs text-zinc-400">
           Tu peux remplacer la voix de synthèse par ton propre enregistrement ou par une voix faite ailleurs (ElevenLabs, téléphone…), passage par passage. Les silences du début et de la fin sont coupés et le volume est égalisé. Les fichiers sont rangés dans E:\REHOOK\data\public\miftah-voix.
@@ -548,7 +657,7 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
               {j.status === "terminé" ? (
                 <Btn onClick={() => call(`/api/equipe/queue/${j.id}`, { method: "POST" }).then(() => notify("Envoyée à l'équipe : onglet 🤝 Équipe, à valider.")).catch((e) => notify(e.message))}>Envoyer à l'équipe</Btn>
               ) : null}
-              <Btn onClick={() => { setF({ ...START, ...j.request, voice: j.request.voice === "grand-pere" || j.request.voice === "grand-pere-doux" ? "naturelle" : j.request.voice, imports: j.request.imports ?? {}, subject: f.subject }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Reprendre ce texte</Btn>
+              <Btn onClick={() => { setF({ ...START, ...j.request, fond: j.request.fond ?? "auto", voice: j.request.voice === "grand-pere" || j.request.voice === "grand-pere-doux" ? "naturelle" : j.request.voice, imports: j.request.imports ?? {}, subject: f.subject }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Reprendre ce texte</Btn>
               <Btn tone="stop" disabled={j.status === "en cours"} onClick={() => confirm("Supprimer cette vidéo de la liste ?") && call(`/api/miftah/jobs/${j.id}`, { method: "DELETE" }).then(() => setJobs((x) => x.filter((y) => y.id !== j.id))).catch((e) => notify(e.message))}>
                 Supprimer
               </Btn>

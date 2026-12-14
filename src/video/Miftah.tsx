@@ -115,6 +115,14 @@ const Scene: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, 
   return (
     <AbsoluteFill>
       <Visual v={s.visual} durationF={df} palette={p.palette} />
+      {(s.beats ?? []).map((b, i) => {
+        const from = Math.max(0, Math.round(b.startS * M_FPS));
+        return from < df ? (
+          <Sequence key={i} from={from} durationInFrames={df - from}>
+            <Visual v={b.visual} durationF={df - from} palette={p.palette} />
+          </Sequence>
+        ) : null;
+      })}
       <Brand site={p.site} />
       {s.onScreen ? (
         <div style={{ position: "absolute", top: 210, left: 70, right: 70, textAlign: "center", fontFamily: FR, fontWeight: 700, fontSize: 78, color: "#fff", lineHeight: 1.1, opacity: fadeIn(f), textShadow: "0 6px 30px rgba(0,0,0,.8)" }}>

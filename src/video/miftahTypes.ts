@@ -19,6 +19,8 @@ export type MiftahSegment = {
   audioParts?: { file: string; startS: number }[]; // verset : un fichier par verset, mis bout à bout
   words: Word[]; // sous-titres karaoké de la narration
   visual: MiftahVisual;
+  /** Plans sur les mots : la vidéo change quand la voix dit le mot (début en secondes dans le segment). */
+  beats?: { startS: number; visual: MiftahVisual }[];
   verseWords?: MiftahVerseWord[];
   translation?: { verse: number; text: string; start: number; end: number }[];
   ref?: string; // « An-Naba' 78:6-7 »
