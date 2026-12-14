@@ -1357,6 +1357,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
               className="h-full w-full rounded-xl"
               style={{ objectFit: fit, filter: live.filter || undefined, transform: live.transform || undefined, opacity: live.opacity, imageRendering: live.pixelate ? "pixelated" : undefined, clipPath: live.clipPath || undefined, borderRadius: live.borderRadius || undefined, backgroundColor: fit === "contain" ? padColor : undefined }}
             />
+            {/* La gomme agit sur la vidéo : son calque est juste au-dessus d'elle, sous les logos, images et textes ajoutés. */}
+            <EraseLive video={videoRef} zones={liveZones} W={out.w} H={out.h} fit={fit} />
             {activeOverlays.map((o) =>
               o.kind === "image" ? (
                 <div
@@ -1402,7 +1404,6 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                 </div>
               ),
             )}
-            <EraseLive video={videoRef} zones={liveZones} W={out.w} H={out.h} fit={fit} />
             {erasing && selected ? <EraserCanvas ref={eraserRef} w={Math.round(out.w / 2)} h={Math.round(out.h / 2)} brush={brush} baseUrl={erasing.base ? `/public/masks/${erasing.base}` : null} /> : null}
             {eraseShot && !erasing ? (
               <div className="absolute inset-0 z-20" onDoubleClick={(e) => e.stopPropagation()}>

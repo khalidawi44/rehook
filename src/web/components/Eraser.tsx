@@ -279,5 +279,5 @@ export const EraseLive: React.FC<{ video: React.RefObject<HTMLVideoElement | nul
       cancelAnimationFrame(raf);
     };
   }, [video, zones, W, H, fit, h]);
-  return <canvas ref={cv} width={w} height={h} className="pointer-events-none absolute inset-0 z-10 h-full w-full rounded-xl" />;
+  return <canvas ref={cv} width={w} height={h} className="pointer-events-none absolute inset-0 h-full w-full rounded-xl" />;
 };
