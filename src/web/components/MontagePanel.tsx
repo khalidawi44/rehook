@@ -313,6 +313,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   // Musique
   const [music, setMusic] = useState<MusicTrack[]>([]);
   const [musicSel, setMusicSel] = useState("");
+  // Ce que l'utilisateur a cliqué en dernier (clip, texte, logo, zone de gomme, musique) : c'est lui que Suppr supprime.
+  const [picked, setPicked] = useState<{ kind: "clip" | "text" | "overlay" | "zone" | "music"; id: string; n?: number; label: string } | null>(null);
   const [musicOpts, setMusicOpts] = useState({ volume: 0.2, startS: 0, fadeInS: 1, fadeOutS: 2, duck: true });
   const [musicBusy, setMusicBusy] = useState(false);
   // Sous-titres
@@ -526,7 +528,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   };
 
   // Raccourcis : espace lecture, flèches ±0,1 s (Maj : ±1 s), S couper, I/O début/fin, Suppr.
-  const actionsRef = useRef<{ togglePlay: () => void; split: () => void; setIn: () => void; setOut: () => void; remove: () => void }>({ togglePlay: () => {}, split: () => {}, setIn: () => {}, setOut: () => {}, remove: () => {} });
+  const actionsRef = useRef<{ togglePlay: () => void; split: () => void; setIn: () => void; setOut: () => void; unpick: () => void; remove: () => void }>({ unpick: () => {}, togglePlay: () => {}, split: () => {}, setIn: () => {}, setOut: () => {}, remove: () => {} });
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -538,7 +540,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       else if (e.key === "s" || e.key === "S") a.split();
       else if (e.key === "i" || e.key === "I") a.setIn();
       else if (e.key === "o" || e.key === "O") a.setOut();
-      else if (e.key === "Delete" || e.key === "Backspace") a.remove();
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); a.remove(); }
+      else if (e.key === "Escape") a.unpick();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -596,17 +599,28 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     [next[i], next[j]] = [next[j], next[i]];
     setClips(next);
   };
+  /** Suppr : enlève seulement ce qui a été cliqué en dernier. Rien de cliqué : rien n'est supprimé. */
   const remove = () => {
-    if (!selected) return;
-    setClips((cs) => cs.filter((c) => c.uid !== selected.uid));
-    setSel(null);
+    if (!picked) return notify("Clique d'abord sur ce que tu veux supprimer (une barre, un texte, un logo, un morceau), puis Suppr.");
+    if (picked.kind === "text") setTexts((ts) => ts.filter((t) => t.id !== picked.id));
+    else if (picked.kind === "overlay") setOverlays((os) => os.filter((o) => o.id !== picked.id));
+    else if (picked.kind === "music") setMusicSel("");
+    else if (picked.kind === "zone") {
+      const c = clips.find((x) => x.uid === picked.id);
+      if (c) setZones(c, zonesOf(c).filter((_, m) => m !== picked.n));
+    } else {
+      setClips((cs) => cs.filter((c) => c.uid !== picked.id));
+      setSel(null);
+    }
+    notify(`Supprimé : ${picked.label}. Ctrl+Z pour annuler.`);
+    setPicked(null);
   };
   const duplicate = () => {
     if (!selected) return;
     const i = clips.findIndex((c) => c.uid === selected.uid);
     setClips((cs) => [...cs.slice(0, i + 1), { ...selected, uid: uid() }, ...cs.slice(i + 1)]);
   };
-  actionsRef.current = { togglePlay, split: splitAtHead, setIn: setInHere, setOut: setOutHere, remove };
+  actionsRef.current = { togglePlay, split: splitAtHead, setIn: setInHere, setOut: setOutHere, remove, unpick: () => setPicked(null) };
 
   const toggleEffect = (e: ClipEffect) => {
     if (!selected) return;
@@ -1021,6 +1035,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     window.addEventListener("pointerup", up);
     setSelText(t.id);
     setTool("texts");
+    setPicked({ kind: "text", id: t.id, label: `le texte « ${t.text.split("\n")[0].slice(0, 30)} »` });
   };
   const updateText = (id: string, patch: Partial<TextItem>) => setTexts((ts) => ts.map((t) => (t.id === id ? { ...t, ...patch } : t)));
 
@@ -1068,14 +1083,15 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     window.addEventListener("pointerup", up);
     setSelOverlay(o.id);
     setTool("layers");
+    setPicked({ kind: "overlay", id: o.id, label: o.kind === "image" ? `l'image ${o.file ?? ""}` : "la vidéo incrustée" });
   };
   const lanes: Lane[] = (() => {
     const out: Lane[] = [];
     texts.forEach((t) =>
-      out.push({ key: `t${t.id}`, label: `🔤 ${t.text.split("\n")[0] || "Texte"}`, color: "bg-sky-400", start: t.start, end: t.end, active: selText === t.id && tool === "texts", set: (a, b) => updateText(t.id, { start: a, end: b, full: false }), pick: () => { setSelText(t.id); setTool("texts"); } }),
+      out.push({ key: `t${t.id}`, label: `🔤 ${t.text.split("\n")[0] || "Texte"}`, color: "bg-sky-400", start: t.start, end: t.end, active: picked?.kind === "text" && picked.id === t.id, set: (a, b) => updateText(t.id, { start: a, end: b, full: false }), pick: () => { setSelText(t.id); setTool("texts"); setPicked({ kind: "text", id: t.id, label: `le texte « ${t.text.split("\n")[0].slice(0, 30)} »` }); } }),
     );
     overlays.forEach((o) =>
-      out.push({ key: `o${o.id}`, label: o.kind === "image" ? `🏷️ ${(o.file ?? "image").replace(/\.[^.]+$/, "")}` : "🎞️ Vidéo incrustée", color: "bg-violet-400", start: o.start, end: o.end, active: selOverlay === o.id && tool === "layers", set: (a, b) => setOverlays((list) => list.map((x) => (x.id === o.id ? { ...x, start: a, end: b, full: false } : x))), pick: () => { setSelOverlay(o.id); setTool("layers"); } }),
+      out.push({ key: `o${o.id}`, label: o.kind === "image" ? `🏷️ ${(o.file ?? "image").replace(/\.[^.]+$/, "")}` : "🎞️ Vidéo incrustée", color: "bg-violet-400", start: o.start, end: o.end, active: picked?.kind === "overlay" && picked.id === o.id, set: (a, b) => setOverlays((list) => list.map((x) => (x.id === o.id ? { ...x, start: a, end: b, full: false } : x))), pick: () => { setSelOverlay(o.id); setTool("layers"); setPicked({ kind: "overlay", id: o.id, label: o.kind === "image" ? `l'image ${o.file ?? ""}` : "la vidéo incrustée" }); } }),
     );
     let acc = 0;
     clips.forEach((c) => {
@@ -1091,14 +1107,14 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
           end: cs + (z.end - c.inS) / c.speed,
           min: cs,
           max: cs + clipLen(c),
-          active: sel === c.uid && tool === "clip",
+          active: picked?.kind === "zone" && picked.id === c.uid && picked.n === n,
           // La zone reste dans son morceau : ses bornes sont ramenées au temps de la vidéo source.
           set: (a, b) => setZones(c, zones.map((x, m) => (m === n ? { ...x, start: c.inS + (a - cs) * c.speed, end: c.inS + (b - cs) * c.speed } : x))),
-          pick: () => { setSel(c.uid); setTool("clip"); },
+          pick: () => { setSel(c.uid); setTool("clip"); setPicked({ kind: "zone", id: c.uid, n, label: `la zone de gomme ${n + 1}` }); },
         }),
       );
     });
-    if (musicSel && total > 0) out.push({ key: "music", label: `🎵 ${musicSel.replace(/\.[^.]+$/, "")}`, color: "bg-fuchsia-400", start: 0, end: total, fixed: true, set: () => {}, pick: () => setTool("music") });
+    if (musicSel && total > 0) out.push({ key: "music", label: `🎵 ${musicSel.replace(/\.[^.]+$/, "")}`, color: "bg-fuchsia-400", start: 0, end: total, fixed: true, active: picked?.kind === "music", set: () => {}, pick: () => { setTool("music"); setPicked({ kind: "music", id: "music", label: "la musique" }); } });
     return out;
   })();
   const stickerUrl = (file?: string) => `/public/stickers/${encodeURIComponent(file ?? "")}`;
@@ -1529,7 +1545,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                       <button onClick={() => move(-1)} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">◀ Avant</button>
                       <button onClick={() => move(1)} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">Après ▶</button>
                       <button onClick={duplicate} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">Dupliquer</button>
-                      <button onClick={remove} className="rounded-lg border border-red-900 px-2 py-1 text-xs text-red-300 hover:bg-red-950">Supprimer</button>
+                      <button onClick={() => { if (!selected) return; setClips((cs) => cs.filter((c) => c.uid !== selected.uid)); setSel(null); setPicked(null); notify("Morceau supprimé. Ctrl+Z pour annuler."); }} className="rounded-lg border border-red-900 px-2 py-1 text-xs text-red-300 hover:bg-red-950">Supprimer ce morceau</button>
                     </div>
                     <div className="space-y-2">
                       {EFFECT_GROUPS.map((g) => (
@@ -1887,6 +1903,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
           <button onClick={() => goTo(head + 0.1)} className="rounded-lg border border-zinc-700 px-2 py-1.5 hover:bg-zinc-800">+0,1</button>
           <button onClick={() => goTo(head + 1)} className="rounded-lg border border-zinc-700 px-2 py-1.5 hover:bg-zinc-800">+1 s</button>
           <label className="flex items-center gap-1 text-xs text-zinc-400"><input type="checkbox" checked={showThumbs} onChange={(e) => setShowThumbs(e.target.checked)} className="accent-green-500" /> Miniatures et onde</label>
+          {picked ? <span className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-200">Sélection : {picked.label} · <b>Suppr</b> pour supprimer · Échap pour lâcher</span> : null}
           <span className="ml-auto text-xs text-zinc-500">Glisse sur la barre, tire les bords d'un clip. Sous les clips : chaque ajout a sa barre, à glisser ou à étirer. Clavier : espace, ← →, S, I, O, Suppr, Ctrl+Z / Ctrl+Y.</span>
         </div>
         <div
@@ -1913,6 +1930,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                 onPointerDown={() => {
                   setSel(c.uid);
                   setTool("clip");
+                  setPicked({ kind: "clip", id: c.uid, label: `le morceau « ${c.name.slice(0, 30)} »` });
                 }}
                 style={{ width: `${(clipLen(c) / Math.max(0.01, timelineLen)) * 100}%`, background: `hsl(${(i * 67) % 360} 45% ${sel === c.uid ? 38 : 24}%)` }}
                 className={`relative h-full overflow-hidden border-r border-black/50 px-3 py-1 text-xs ${sel === c.uid ? "ring-2 ring-inset ring-green-400" : ""}`}

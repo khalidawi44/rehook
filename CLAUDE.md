@@ -18,3 +18,6 @@ Rehook est un outil personnel de veille TikTok, de recréation (Remotion) et de 
 ## Données
 - Tout ce qui est relevé (vidéos, comptes, rendus, captures, musiques) vit dans `data/` : à sauvegarder, jamais commité.
 - Les packs de démarrage (`src/server/packs/*.json`) ne contiennent que des comptes vérifiés, avec la date de vérification dans la description.
+
+## Outils logiques d'office (demande de Fabrice, 14/12/2026)
+« Sois logique, construis à chaque fois pour me faciliter. » Pour tout outil du Montage ou de l'interface, prévoir sans attendre qu'il le demande : une sélection visible de ce qui est cliqué, Suppr qui supprime seulement cet élément, le glisser pour déplacer, les bords pour étirer, Ctrl+Z pour annuler, un nom lisible sur chaque élément, et le même geste partout pour la même action.
