@@ -113,7 +113,7 @@ export type Clip = {
   chroma?: ClipChroma | null;
   mask?: ClipMask;
 };
-export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded" };
+export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded"; /** Présent du début à la fin du montage (un logo, une marque). */ full?: boolean };
 export type Sticker = { file: string; url: string };
 export type Word = { text: string; start: number; end: number };
 export type Cue = { id: string; start: number; end: number; text: string; words: Word[] };

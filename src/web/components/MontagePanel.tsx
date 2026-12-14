@@ -830,6 +830,33 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const activeCue = cues.find((c) => head >= c.start && head <= c.end);
   const activeTexts = texts.filter((t) => head >= t.start && head <= t.end);
   const activeOverlays = overlays.filter((o) => head >= o.start && head <= o.end);
+  // Un élément « sur toute la vidéo » (logo, marque) suit la durée du montage quand on ajoute ou coupe des clips.
+  useEffect(() => {
+    if (total <= 0) return;
+    if (overlays.some((o) => o.full && (o.start !== 0 || Math.abs(o.end - total) > 0.05))) setOverlays((list) => list.map((o) => (o.full ? { ...o, start: 0, end: Math.round(total * 10) / 10 } : o)));
+  }, [total, overlays]);
+  // Déplacer ou redimensionner un élément directement sur l'aperçu, à la souris ou au doigt.
+  const dragOverlay = (e: React.PointerEvent<HTMLElement>, o: Overlay, mode: "move" | "size") => {
+    e.preventDefault();
+    e.stopPropagation();
+    const box = (e.currentTarget.closest("[data-preview]") as HTMLElement | null)?.getBoundingClientRect();
+    if (!box) return;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - sx) / box.width;
+      const dy = (ev.clientY - sy) / box.height;
+      setOverlays((list) => list.map((x) => (x.id !== o.id ? x : mode === "move" ? { ...x, x: clamp(o.x + dx, 0, 0.98), y: clamp(o.y + dy, 0, 0.98) } : { ...x, w: clamp(o.w + dx, 0.05, 1) })));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    setTool("layers");
+  };
   const stickerUrl = (file?: string) => `/public/stickers/${encodeURIComponent(file ?? "")}`;
   const pipSources: { label: string; source: ClipSource; durationS: number | null }[] = [
     ...(sources?.videos ?? []).map((v) => ({ label: v.name, source: { kind: "video" as const, id: v.id }, durationS: v.durationS })),
@@ -1056,7 +1083,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
         <div className={`grid gap-3 ${bigPreview || out.w > out.h ? "" : "lg:grid-cols-[auto_1fr]"}`}>
           {/* Écran large : l'aperçu reste collé en haut quand on descend dans les réglages. */}
           <div className={`lg:sticky lg:top-0 lg:z-10 lg:bg-[#0b0b10] lg:py-1 ${out.w > out.h ? "" : "self-start"}`}>
-          <div className="relative mx-auto max-w-full rounded-xl border border-zinc-800 bg-black" style={out.w > out.h ? { width: "100%", maxWidth: `calc(${bigPreview ? 78 : 36}vh * ${out.w / out.h})`, aspectRatio: `${out.w} / ${out.h}` } : { height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "60vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
+          <div data-preview className="relative mx-auto max-w-full rounded-xl border border-zinc-800 bg-black" style={out.w > out.h ? { width: "100%", maxWidth: `calc(${bigPreview ? 78 : 36}vh * ${out.w / out.h})`, aspectRatio: `${out.w} / ${out.h}` } : { height: bigPreview ? "78vh" : 420, maxHeight: bigPreview ? "78vh" : "60vh", aspectRatio: `${out.w} / ${out.h}` }} onDoubleClick={() => setBigPreview(!bigPreview)} title="Double-clic : agrandir ou réduire">
             <video
               ref={videoRef}
               playsInline
@@ -1072,13 +1099,23 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
             />
             {activeOverlays.map((o) =>
               o.kind === "image" ? (
-                <img
+                <div
                   key={o.id}
-                  src={stickerUrl(o.file)}
-                  alt=""
-                  className="pointer-events-none absolute"
-                  style={{ left: `${o.x * 100}%`, top: `${o.y * 100}%`, width: `${o.w * 100}%`, opacity: o.opacity ?? 1, transform: o.rotate ? `rotate(${o.rotate}deg)` : undefined, borderRadius: o.shape === "circle" ? "50%" : o.shape === "rounded" ? "12%" : undefined, aspectRatio: o.shape === "circle" ? "1" : undefined, objectFit: o.shape === "circle" ? "cover" : undefined }}
-                />
+                  onPointerDown={(e) => dragOverlay(e, o, "move")}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                  title="Glisse pour déplacer, tire le coin pour agrandir"
+                  className="group absolute cursor-move touch-none select-none outline-1 outline-dashed outline-transparent hover:outline-green-400"
+                  style={{ left: `${o.x * 100}%`, top: `${o.y * 100}%`, width: `${o.w * 100}%`, opacity: o.opacity ?? 1, transform: o.rotate ? `rotate(${o.rotate}deg)` : undefined }}
+                >
+                  <img
+                    src={stickerUrl(o.file)}
+                    alt=""
+                    draggable={false}
+                    className="pointer-events-none block w-full"
+                    style={{ borderRadius: o.shape === "circle" ? "50%" : o.shape === "rounded" ? "12%" : undefined, aspectRatio: o.shape === "circle" ? "1" : undefined, objectFit: o.shape === "circle" ? "cover" : undefined }}
+                  />
+                  <span onPointerDown={(e) => dragOverlay(e, o, "size")} className="absolute -bottom-1.5 -right-1.5 h-4 w-4 cursor-nwse-resize rounded-full border-2 border-black bg-green-400 opacity-0 group-hover:opacity-100" />
+                </div>
               ) : (
                 <div
                   key={o.id}
@@ -1166,7 +1203,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
               {toolBtn("music", "🎵 Musique")}
               {toolBtn("subs", "💬 Sous-titres")}
               {toolBtn("texts", "🔤 Textes")}
-              {toolBtn("layers", `🧩 Calques${overlays.length ? ` (${overlays.length})` : ""}`)}
+              {toolBtn("layers", `🏷️ Logo et éléments${overlays.length ? ` (${overlays.length})` : ""}`)}
               {toolBtn("export", "📤 Export")}
             </div>
             <div className="scrollbar-thin max-h-[380px] overflow-y-auto rounded-xl border border-zinc-800 p-3 text-sm">
