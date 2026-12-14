@@ -150,6 +150,7 @@ for (const [table, col, def] of [
   ["videos", "category", "TEXT"],
   ["videos", "seen_at", "INTEGER"],
   ["videos", "channel_id", "TEXT"],
+  ["videos", "imported_at", "INTEGER"],
   ["accounts", "external_id", "TEXT"],
   ["accounts", "channels", "TEXT NOT NULL DEFAULT '[]'"],
 ] as const) {
@@ -159,6 +160,9 @@ for (const [table, col, def] of [
     // déjà là
   }
 }
+
+// Les vidéos ajoutées par lien avant cette colonne gardent leur place dans « Mes imports ».
+db.exec("UPDATE videos SET imported_at = first_seen_at WHERE source = 'import' AND imported_at IS NULL");
 
 export type SnapshotRow = {
   id: number;

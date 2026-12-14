@@ -33,7 +33,7 @@ export const HomePanel: React.FC<{
         { to: "recorder", icon: "🎥", title: "Enregistreur d'écran", text: "Filmer une zone de l'écran, au bon format, sauvegardé tout seul.", pc: true },
         { to: "montage", icon: "✂️", title: "Montage", text: "Couper, textes, sous-titres, logos, musique, puis exporter.", pc: true },
         { to: "jobs", icon: "🎬", title: "Recréations", text: "Refaire une vidéo virale à ta façon.", badge: counts.jobs || null, pc: true },
-        { to: "import", icon: "🔗", title: "Importer par lien", text: IS_STATIC ? "Coller un lien TikTok et récupérer la vidéo sans logo." : "Coller un lien TikTok pour l'ajouter et la télécharger." },
+        { to: "import", icon: "🔗", title: IS_STATIC ? "Importer par lien" : "Importer et mes imports", text: IS_STATIC ? "Coller un lien TikTok et récupérer la vidéo sans logo." : "Coller un lien (TikTok, YouTube, Instagram), retrouver tes vidéos importées, les monter." },
       ],
     },
     {

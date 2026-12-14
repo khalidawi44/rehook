@@ -126,12 +126,12 @@ async function hasAudio(file: string): Promise<boolean> {
 export async function montageSources() {
   const videos = db
     .prepare(
-      `SELECT v.id, v.caption, v.duration_s, v.cover_file, v.cover_url, v.posted_at, v.favorite, a.handle, a.followed,
+      `SELECT v.id, v.caption, v.duration_s, v.cover_file, v.cover_url, v.posted_at, v.favorite, v.imported_at, a.handle, a.followed,
               (SELECT MAX(s.views) FROM snapshots s WHERE s.video_id = v.id) AS views
        FROM videos v JOIN accounts a ON a.id = v.account_id
        WHERE v.source <> 'demo' AND v.channel_id = ? ORDER BY v.last_seen_at DESC LIMIT 600`,
     )
-    .all(activeChannel()) as { id: number; caption: string; duration_s: number | null; cover_file: string | null; cover_url: string | null; posted_at: number | null; favorite: number; handle: string; followed: number; views: number | null }[];
+    .all(activeChannel()) as { id: number; caption: string; duration_s: number | null; cover_file: string | null; cover_url: string | null; posted_at: number | null; favorite: number; imported_at: number | null; handle: string; followed: number; views: number | null }[];
   const renders = (db.prepare("SELECT j.id, j.brief, j.created_at FROM jobs j JOIN videos v ON v.id = j.video_id WHERE j.status = 'done' AND j.output_file IS NOT NULL AND v.channel_id = ? ORDER BY j.id DESC").all(activeChannel()) as { id: number; brief: string | null; created_at: number }[])
     .filter((j) => fs.existsSync(path.join(RENDERS_DIR, `rehook-${j.id}.mp4`)))
     .map((j) => {
@@ -148,6 +148,7 @@ export async function montageSources() {
       id: String(v.id),
       name: `@${v.handle} : ${v.caption.slice(0, 60) || "(sans légende)"}`,
       handle: v.handle,
+      imported: !!v.imported_at,
       durationS: v.duration_s,
       cover: v.cover_file ? `/covers/${v.cover_file}` : v.cover_url,
       url: `/api/videos/${v.id}/media`,

@@ -237,6 +237,8 @@ export async function importUrls(urls: string[]): Promise<{ ok: number; errors: 
       const cv = /tiktok\.com/.test(u) ? await fetchTikTokVideo(u, "import") : await fetchGenericVideo(u, "import");
       const { video, isNew } = upsertVideo(cv);
       if (!video.channel_id) db.prepare("UPDATE videos SET channel_id = ? WHERE id = ?").run(getSettings().activeChannel, video.id);
+      // Marquée « importée » même si elle était déjà connue par un relevé : elle apparaît dans « Mes imports ».
+      db.prepare("UPDATE videos SET imported_at = ? WHERE id = ?").run(Math.floor(Date.now() / 1000), video.id);
       detectAlert(video, isNew);
       await cacheCover(video);
       ids.push(video.id);

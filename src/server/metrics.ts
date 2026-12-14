@@ -22,6 +22,7 @@ export type VideoMetrics = {
 };
 
 export type VideoCard = {
+  importedAt?: number | null;
   id: number;
   platform: string;
   externalId: string;
@@ -149,6 +150,7 @@ export function toCard(video: VideoRow, account: AccountRow, snaps: SnapshotRow[
     music: video.music,
     source: video.source,
     favorite: !!video.favorite,
+    importedAt: (video as VideoRow & { imported_at?: number | null }).imported_at ?? null,
     category: video.category ?? null,
     seen: !!video.seen_at,
     account: {
@@ -173,6 +175,8 @@ export type ListQuery = {
   followed?: boolean;
   q: string;
   accountId?: number;
+  /** Uniquement les vidéos ajoutées par lien. */
+  imported?: boolean;
 };
 
 /**
@@ -251,6 +255,7 @@ export function listCards(q: ListQuery): VideoCard[] {
     params.push(like, like, like);
   }
   if (q.view === "favorites") where.push("v.favorite = 1");
+  if (q.imported) where.push("v.imported_at IS NOT NULL");
   const dur: Record<string, string> = {
     short: "v.duration_s < 15",
     medium: "v.duration_s BETWEEN 15 AND 60",

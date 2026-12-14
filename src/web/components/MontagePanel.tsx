@@ -243,6 +243,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const [libSort, setLibSort] = useState<"recent" | "views" | "duration" | "name">("recent");
   const [libFollowed, setLibFollowed] = useState(false);
   const [libFav, setLibFav] = useState(false);
+  const [libImported, setLibImported] = useState(false);
   const [libBig, setLibBig] = useState(false);
   const [bigPreview, setBigPreview] = useState(false);
   const [clips, setClips] = useState<TClip[]>([]);
@@ -921,6 +922,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
           .filter((v) => !q || v.name.toLowerCase().includes(q.toLowerCase()))
           .filter((v) => !libFollowed || v.followed)
           .filter((v) => !libFav || v.favorite)
+          .filter((v) => !libImported || v.imported)
           .sort((a, b) =>
             libSort === "views" ? b.views - a.views : libSort === "duration" ? (b.durationS ?? 0) - (a.durationS ?? 0) : libSort === "name" ? a.handle.localeCompare(b.handle) : (b.postedAt ?? 0) - (a.postedAt ?? 0),
           )
@@ -997,6 +999,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
             </div>
             {libTab === "videos" ? (
               <div className="flex gap-2 text-xs text-zinc-400">
+                <label className="flex items-center gap-1"><input type="checkbox" checked={libImported} onChange={(e) => setLibImported(e.target.checked)} className="accent-green-500" /> Importées</label>
                 <label className="flex items-center gap-1"><input type="checkbox" checked={libFollowed} onChange={(e) => setLibFollowed(e.target.checked)} className="accent-green-500" /> Comptes suivis</label>
                 <label className="flex items-center gap-1"><input type="checkbox" checked={libFav} onChange={(e) => setLibFav(e.target.checked)} className="accent-green-500" /> ⭐ Favoris</label>
                 <span className="ml-auto">{lib.length}</span>

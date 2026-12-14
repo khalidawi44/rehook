@@ -34,6 +34,7 @@ export type VideoCard = {
   music: string | null;
   source: string;
   favorite: boolean;
+  importedAt?: number | null;
   category: string | null;
   seen: boolean;
   account: { id: number; handle: string; nickname: string | null; avatar: string | null; followers: number | null; followed: boolean };
@@ -151,7 +152,7 @@ export type MontageRequest = {
   padColor?: string;
 };
 export type MontageSources = {
-  videos: { id: string; name: string; handle: string; durationS: number | null; cover: string | null; url: string; views: number; postedAt: number | null; favorite: boolean; followed: boolean }[];
+  videos: { imported?: boolean; id: string; name: string; handle: string; durationS: number | null; cover: string | null; url: string; views: number; postedAt: number | null; favorite: boolean; followed: boolean }[];
   captures: { id: string; name: string; durationS: number; url: string }[];
   renders: { id: string; name: string; url: string }[];
 };

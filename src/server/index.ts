@@ -114,6 +114,7 @@ const ListSchema = z.object({
   sort: z.enum(["views", "vph", "growth", "engagement", "recent", "score"]).default("views"),
   unfollowed: z.enum(["0", "1"]).default("0"),
   followed: z.enum(["0", "1"]).optional(),
+  imported: z.enum(["0", "1"]).optional(),
   q: z.string().default(""),
   accountId: z.coerce.number().optional(),
 });
@@ -121,7 +122,7 @@ const ListSchema = z.object({
 app.get("/api/videos", (req, res) => {
   const parsed = ListSchema.safeParse(req.query);
   if (!parsed.success) return res.status(400).json({ error: "Filtres invalides" });
-  const q: ListQuery = { ...parsed.data, unfollowed: parsed.data.unfollowed === "1", followed: parsed.data.followed === "1" };
+  const q: ListQuery = { ...parsed.data, unfollowed: parsed.data.unfollowed === "1", followed: parsed.data.followed === "1", imported: parsed.data.imported === "1" };
   res.json(listCards(q));
 });
 

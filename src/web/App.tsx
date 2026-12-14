@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState, useRef } from "react";
+import { ImportsPanel } from "./components/ImportsPanel";
 import { api, fmtClock, fmtNum, timeAgo, type Alert, type Job, type Stats, type VideoCard as Card } from "./api";
 import { AlertsPanel } from "./components/AlertsPanel";
 import { RecorderPanel } from "./components/RecorderPanel";
@@ -19,7 +20,7 @@ import { AccountsPanel } from "./components/AccountsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { ImportModal } from "./components/ImportModal";
 
-type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio" | "home";
+type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio" | "home" | "imports";
 
 const PERIODS = [
   { k: "24h", l: "24 h" },
@@ -73,6 +74,12 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
   const [updating, setUpdating] = useState<{ log: string[]; phase: string; error: string | null } | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  // Sur l'ordinateur, l'import a son écran (« Mes imports ») ; dans la version en ligne, une fenêtre.
+  const openImport = () => {
+    if (IS_STATIC) return setShowImport(true);
+    setTab("imports");
+    window.scrollTo(0, 0);
+  };
   // Interface mise à jour sans redémarrage du programme : la page se recharge seule, sauf pendant un enregistrement d'écran.
   const seenBuild = useRef("");
   const [newBuild, setNewBuild] = useState(false);
@@ -265,7 +272,7 @@ export const App: React.FC = () => {
           </div>
           <div className="ml-auto flex items-center gap-2">
             <ChannelSwitcher notify={notify} />
-            <button onClick={() => setShowImport(true)} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block">
+            <button onClick={openImport} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block">
               + Importer une URL
             </button>
             <button onClick={() => setShowSettings(true)} hidden={IS_STATIC} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block" aria-label="Réglages">
@@ -357,6 +364,9 @@ export const App: React.FC = () => {
           </TabBtn>
           <TabBtn active={tab === "alerts"} onClick={() => { setTab("alerts"); api.alertsSeen().then(loadStats).catch(() => {}); }}>
             🚨 Alertes {stats?.unseenAlerts ? <span className="ml-1 rounded-full bg-red-500 px-2 text-xs font-bold text-white">{stats.unseenAlerts}</span> : <Count n={alerts.length} />}
+          </TabBtn>
+          <TabBtn hidden={IS_STATIC} active={tab === "imports"} onClick={() => setTab("imports")}>
+            📥 Mes imports
           </TabBtn>
           <TabBtn active={tab === "studio"} onClick={() => setTab("studio")}>
             🎙️ Studio
@@ -519,12 +529,13 @@ export const App: React.FC = () => {
         {tab === "jobs" ? <JobsPanel jobs={jobs} reload={loadJobs} notify={notify} /> : null}
         {tab === "recorder" ? <RecorderPanel notify={notify} /> : null}
         {tab === "studio" ? <StudioPanel notify={notify} /> : null}
+        {tab === "imports" ? <ImportsPanel notify={notify} onChanged={loadStats} onOpenVideo={(id) => api.video(id).then((v) => setDetail(v)).catch((e: Error) => notify(e.message))} /> : null}
         {tab === "home" ? (
           <HomePanel
             channel={channelName}
             counts={{ viral: stats?.viralAll, total: stats?.total, followed: stats?.followed, alerts: stats?.unseenAlerts, jobs: jobs.length }}
             go={(t) => {
-              if (t === "import") return setShowImport(true);
+              if (t === "import") return openImport();
               setTab(t);
               window.scrollTo(0, 0);
               if (t === "alerts") api.alertsSeen().then(loadStats).catch(() => {});
@@ -590,7 +601,7 @@ export const App: React.FC = () => {
                   <span className="text-center text-xs">{label}</span>
                 </button>
               ))}
-              <button onClick={() => { setShowImport(true); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
+              <button onClick={() => { openImport(); setShowMore(false); }} className="flex flex-col items-center gap-1 rounded-xl border border-zinc-700 p-3">
                 <span className="text-2xl leading-none">🔗</span>
                 <span className="text-center text-xs">Importer une URL</span>
               </button>
