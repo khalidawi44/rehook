@@ -824,3 +824,58 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
 
   return job;
 }
+
+// ---- Autres formats : la vidéo finale est d'abord rendue une fois, puis déclinée (TikTok, YouTube, carré…) ----
+export type FormatMode = "blur" | "crop" | "bars";
+export type OutFormat = { w: number; h: number; label: string };
+
+function convertGraph(W: number, H: number, mode: FormatMode): string {
+  if (mode === "crop") return `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1[v]`;
+  if (mode === "bars") return `[0:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[v]`;
+  // Fond flou : la vidéo entière au centre, la même vidéo agrandie et floutée derrière. Rien n'est coupé.
+  return `[0:v]split[ca][cb];[ca]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=24:2[cbg];[cb]scale=${W}:${H}:force_original_aspect_ratio=decrease[cfg];[cbg][cfg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]`;
+}
+
+/** Lance la vidéo finale, puis ses déclinaisons dans les formats demandés (une tâche par fichier, visibles tout de suite). */
+export async function startMontageFormats(req: MontageRequest, formats: OutFormat[], mode: FormatMode): Promise<MontageJob[]> {
+  const master = await startMontage(req);
+  const even = (n: number) => Math.max(16, Math.round(n / 2) * 2);
+  const W0 = even(req.width);
+  const H0 = even(req.height);
+  const extra = formats.map((f) => ({ ...f, w: even(f.w), h: even(f.h) })).filter((f) => f.w !== W0 || f.h !== H0).slice(0, 8);
+  const pending = extra.map((f) => {
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+    const job: MontageJob = { id, name: `${master.name} · ${f.label}`, status: "running", progress: 0, output: null, url: null, error: null, createdAt: Math.floor(Date.now() / 1000), durationS: 0 };
+    jobs.set(id, job);
+    tagItem("montage", id);
+    return { f, job };
+  });
+  (async () => {
+    while (master.status === "running") await new Promise((r) => setTimeout(r, 500));
+    for (const { f, job } of pending) {
+      if (master.status !== "done" || !master.output) {
+        job.status = "error";
+        job.error = "La vidéo finale n'a pas pu être rendue : " + (master.error ?? "erreur");
+        continue;
+      }
+      try {
+        const outName = `montage-${job.id}.mp4`;
+        await runFfmpeg(
+          ["-hide_banner", "-loglevel", "error", "-y", "-i", path.basename(master.output), "-filter_complex", convertGraph(f.w, f.h, mode), "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", outName],
+          RENDERS_DIR,
+          master.durationS || 1,
+          (p) => (job.progress = p),
+        );
+        job.output = path.join(RENDERS_DIR, outName);
+        job.url = `/renders/${outName}`;
+        job.durationS = (await mediaDuration(job.output)) ?? master.durationS;
+        job.progress = 1;
+        job.status = "done";
+      } catch (e) {
+        job.status = "error";
+        job.error = (e as Error).message;
+      }
+    }
+  })();
+  return [master, ...pending.map((p) => p.job)];
+}

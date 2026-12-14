@@ -446,6 +446,7 @@ export const api = {
   dubJob: (id: number, to: string) => req<Job>(`/api/jobs/${id}/dub`, { method: "POST", body: JSON.stringify({ to }) }),
   montages: () => req<MontageJob[]>("/api/montage"),
   montage: (id: string) => req<MontageJob>(`/api/montage/${id}`),
+  startMontageFormats: (montage: MontageRequest, formats: { w: number; h: number; label: string }[], mode: "blur" | "crop" | "bars") => req<MontageJob[]>("/api/montage/formats", { method: "POST", body: JSON.stringify({ montage, formats, mode }) }),
   startMontage: (body: MontageRequest) => req<MontageJob>("/api/montage", { method: "POST", body: JSON.stringify(body) }),
   loadPack: (name: string) => req<{ accounts: number; videos: number; errors: string[] }>(`/api/packs/${name}`, { method: "POST", body: "{}" }),
 };

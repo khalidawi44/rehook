@@ -29,7 +29,7 @@ import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
 import { ensureSourceFile, lastSourceError } from "./recreate/analyze.js";
-import { MUSIC_DIR, CLIP_EFFECTS, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
+import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -479,6 +479,18 @@ app.post(
     const out = await erasePreview(body, String(req.query.mask ?? ""));
     if (!out) return void res.status(404).json({ error: "Masque introuvable" });
     res.type("image/jpeg").send(out);
+  }),
+);
+// Vidéo finale + déclinaisons dans d'autres formats (TikTok, YouTube, carré…).
+app.post(
+  "/api/montage/formats",
+  asyncRoute(async (req, res) => {
+    const parsed = parseMontage(req.body?.montage);
+    if (typeof parsed === "string") return void res.status(400).json({ error: parsed });
+    const formats = z.array(z.object({ w: z.number().min(16).max(4096), h: z.number().min(16).max(4096), label: z.string().max(60) })).max(8).safeParse(req.body?.formats ?? []);
+    const mode = z.enum(["blur", "crop", "bars"]).safeParse(req.body?.mode ?? "blur");
+    if (!formats.success || !mode.success) return void res.status(400).json({ error: "Formats invalides" });
+    res.json(await startMontageFormats(parsed, formats.data, mode.data));
   }),
 );
 app.get("/api/montage", (_req, res) => res.json(inActiveChannel("montage", listMontages(), (m) => m.id)));

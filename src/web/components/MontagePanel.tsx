@@ -146,6 +146,14 @@ const DEFAULT_STYLE: SubtitleStyle = { mode: "karaoke", position: "bottom", size
 const FONTS = ["Anton", "Permanent Marker", "Rubik Spray Paint", "Lobster"];
 // Part de la hauteur de ligne occupée par le corps de la lettre, par police (mesuré dans les fichiers de police).
 const FONT_K: Record<string, number> = { Anton: 0.577, Lobster: 0.671, "Permanent Marker": 0.701, "Rubik Spray Paint": 0.707 };
+// Formats de sortie proposés à l'export.
+const OUT_FORMATS = [
+  { key: "vertical", label: "TikTok, Reels, Shorts (vertical)", short: "vertical", w: 1080, h: 1920 },
+  { key: "horizontal", label: "YouTube, X, Facebook (horizontal)", short: "horizontal", w: 1920, h: 1080 },
+  { key: "carre", label: "Instagram, Facebook (carré)", short: "carré", w: 1080, h: 1080 },
+  { key: "portrait", label: "Instagram (portrait 4:5)", short: "portrait 4-5", w: 1080, h: 1350 },
+  { key: "hd", label: "Horizontal léger (720p)", short: "720p", w: 1280, h: 720 },
+];
 // Styles de texte tout prêts.
 const TEXT_LOOKS: { label: string; look: Partial<TextItem> }[] = [
   { label: "Titre blanc", look: { color: "#ffffff", outlineColor: "#000000", outlineSize: 6, upper: true, size: 150 } },
@@ -674,6 +682,14 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   }, [clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor]);
   const undo = () => {
     const h = historyRef.current;
+    // Un changement fait il y a moins d'une demi-seconde n'est pas encore dans l'historique : on l'y met d'abord,
+    // sinon Ctrl+Z sauterait une étape de trop.
+    const cur = snapshot();
+    if (cur !== h.last) {
+      if (h.last) h.past.push(h.last);
+      h.last = cur;
+      h.future = [];
+    }
     const prev = h.past.pop();
     if (!prev) return;
     h.future.push(h.last);
@@ -839,15 +855,42 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const exportNow = async () => {
     if (!clips.length) return notify("Ajoute au moins un clip");
     try {
-      const job = await api.startMontage(request());
-      setExports((e) => [job, ...e]);
+      const extra = OUT_FORMATS.filter((f) => outFormats.includes(f.key) && (f.w !== out.w || f.h !== out.h));
+      const made = extra.length ? await api.startMontageFormats(request(), extra.map((f) => ({ w: f.w, h: f.h, label: f.short })), formatMode) : [await api.startMontage(request())];
+      setExports((e) => [...made, ...e]);
       setTool("export");
-      notify("Export lancé");
+      notify(extra.length ? `Export lancé : la vidéo finale, puis ${extra.length} autre(s) format(s).` : "Export lancé : un seul fichier, tous les morceaux assemblés.");
     } catch (e) {
       notify((e as Error).message);
     }
   };
 
+  // Formats supplémentaires à sortir en plus du format du montage, et façon de les remplir.
+  const [outFormats, setOutFormats] = useState<string[]>([]);
+  const [formatMode, setFormatMode] = useState<"blur" | "crop" | "bars">("blur");
+  /** Deux morceaux se recollent s'ils viennent de la même vidéo et se suivent sans trou. */
+  const canJoin = (a: TClip, b: TClip | undefined) => !!b && a.source.kind === b.source.kind && a.source.id === b.source.id && Math.abs(a.outS - b.inS) < 0.03 && a.speed === b.speed;
+  const joinPair = (a: TClip, b: TClip): TClip => ({ ...a, outS: b.outS, erase: null, erases: [...(a.erase ? [{ mask: a.erase, start: a.inS, end: a.outS }] : []), ...(a.erases ?? []), ...(b.erase ? [{ mask: b.erase, start: b.inS, end: b.outS }] : []), ...(b.erases ?? [])] });
+  const joinNext = () => {
+    const i = clips.findIndex((c) => c.uid === sel);
+    if (i < 0) return notify("Clique d'abord un morceau.");
+    if (!canJoin(clips[i], clips[i + 1])) return notify("Ce morceau ne se recolle pas avec le suivant : ils ne viennent pas de la même vidéo, ou il manque un bout entre les deux.");
+    setClips((cs) => [...cs.slice(0, i), joinPair(cs[i], cs[i + 1]), ...cs.slice(i + 2)]);
+    notify("Morceaux recollés. Ctrl+Z pour annuler.");
+  };
+  const joinAll = () => {
+    const outList: TClip[] = [];
+    for (const c of clips) {
+      const last = outList[outList.length - 1];
+      if (last && canJoin(last, c)) outList[outList.length - 1] = joinPair(last, c);
+      else outList.push(c);
+    }
+    if (outList.length === clips.length) return notify("Rien à recoller : aucun morceau ne suit directement le précédent dans la même vidéo.");
+    const n = clips.length - outList.length;
+    setClips(outList);
+    setSel(outList[0]?.uid ?? null);
+    notify(`${n} coupe(s) recollée(s). Ctrl+Z pour annuler.`);
+  };
   const [urlImport, setUrlImport] = useState("");
   const importFromUrl = async () => {
     const u = urlImport.trim();
@@ -1856,8 +1899,33 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                       </>
                     ) : null}
                   </div>
+                  <div className="rounded-lg border border-zinc-700 p-2">
+                    <div className="text-sm font-medium">Sortir aussi dans d'autres formats</div>
+                    <p className="text-xs text-zinc-400">La vidéo finale est faite au format du montage ({out.w}x{out.h}), puis déclinée. Tout (gomme, logos, textes) est repris tel quel.</p>
+                    <div className="mt-2 grid gap-1 sm:grid-cols-2">
+                      {OUT_FORMATS.map((f) => {
+                        const same = f.w === out.w && f.h === out.h;
+                        return (
+                          <label key={f.key} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-xs ${same ? "border-green-700 text-green-300" : "border-zinc-800"}`}>
+                            <input type="checkbox" checked={same || outFormats.includes(f.key)} disabled={same} onChange={(e) => setOutFormats((l) => (e.target.checked ? [...l, f.key] : l.filter((k) => k !== f.key)))} className="accent-green-500" />
+                            <span>{f.label} <span className="text-zinc-500">{f.w}x{f.h}</span>{same ? " · format du montage" : ""}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-zinc-400">Quand la forme change :</span>
+                      <select value={formatMode} onChange={(e) => setFormatMode(e.target.value as typeof formatMode)} className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1">
+                        <option value="blur">Fond flou (rien n'est coupé)</option>
+                        <option value="crop">Recadrer pour remplir (les bords sont coupés)</option>
+                        <option value="bars">Bandes noires</option>
+                      </select>
+                      <button onClick={() => setOutFormats(OUT_FORMATS.map((f) => f.key))} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Tout cocher</button>
+                      <button onClick={() => setOutFormats([])} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Aucun</button>
+                    </div>
+                  </div>
                   <button onClick={exportNow} disabled={!clips.length} className="w-full rounded-xl bg-green-500 px-4 py-2 text-sm font-semibold text-black hover:bg-green-400 disabled:opacity-50">
-                    Exporter en MP4 ({clips.length} clip{clips.length > 1 ? "s" : ""}, {fmtS(total)}{cues.length ? `, ${cues.length} sous-titres` : ""}{texts.length ? `, ${texts.length} texte(s)` : ""})
+                    Exporter la vidéo finale en un seul fichier MP4 ({clips.length > 1 ? `${clips.length} morceaux assemblés, ` : ""}{fmtS(total)}{outFormats.length ? `, + ${OUT_FORMATS.filter((f) => outFormats.includes(f.key) && (f.w !== out.w || f.h !== out.h)).length} autre(s) format(s)` : ""}{cues.length ? `, ${cues.length} sous-titres` : ""}{texts.length ? `, ${texts.length} texte(s)` : ""})
                   </button>
                   <ul className="space-y-2">
                     {exports.map((e) => (
@@ -1897,6 +1965,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
           <span className="font-mono text-xs text-zinc-400">{fmtS(head)} / {fmtS(total)}</span>
           <span className="mx-2 h-5 w-px bg-zinc-700" />
           <button onClick={splitAtHead} className="rounded-lg border border-zinc-700 px-3 py-1.5 hover:bg-zinc-800">✂ Couper au curseur</button>
+          <button onClick={joinNext} className="rounded-lg border border-zinc-700 px-3 py-1.5 hover:bg-zinc-800" title="Recolle le morceau cliqué avec le suivant (annule une coupe)">⛓ Recoller au suivant</button>
+          <button onClick={joinAll} className="rounded-lg border border-zinc-700 px-3 py-1.5 hover:bg-zinc-800" title="Annule toutes les coupes qui peuvent l'être">⛓ Tout recoller</button>
           <button onClick={setInHere} className="rounded-lg border border-zinc-700 px-3 py-1.5 hover:bg-zinc-800">[ Début ici</button>
           <button onClick={setOutHere} className="rounded-lg border border-zinc-700 px-3 py-1.5 hover:bg-zinc-800">Fin ici ]</button>
           <button onClick={() => goTo(head - 1)} className="rounded-lg border border-zinc-700 px-2 py-1.5 hover:bg-zinc-800">-1 s</button>
