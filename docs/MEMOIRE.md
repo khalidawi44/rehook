@@ -158,3 +158,8 @@ Côté code :
 - Onglet 🤝 Équipe (`src/server/miftah/equipe.ts`, `publier.ts`, `src/web/components/EquipePanel.tsx`) : file de publication, relecteur (règles en dur + relecture Claude), planificateur (créneaux heure de Paris, écart minimum), veilleur (hashtags #coran #quran #apprendrelarabe #islam #recitation #rappelislam), analyste (vidéos de @miftahcoran toutes les 6 h, meilleures heures dès 8 vidéos), stratège (3 idées le lundi). Données : `data/miftah/equipe/equipe.json`.
 - Créneau 19:00 = point de départ non prouvé ; à remplacer par les heures de l'analyste.
 - Non testé sur les vrais sites (pas de compte dans l'environnement de test) : les étapes de TikTok Studio, Instagram et YouTube Studio sont à vérifier au premier envoi ; une capture d'écran est gardée en cas d'échec.
+
+## Arabe dit en arabe (14/12/2026)
+- Fabrice veut ﷺ et les noms de sourates dits en vrai arabe (R roulé, « Ar-Ra'd »). La voix Rémy (Edge gratuit) refuse l'arabe et la balise <lang> : les passages arabes sont faits par ar-SA-HamedNeural puis recollés.
+- Contrôle à l'écoute automatique (faster-whisper medium) : الرعد, الرحمن, الأنبياء, صلى الله عليه وسلم reconnus ; النبإ mieux reconnu vocalisé (« سُورَةُ النَّبَإِ »).
+- Marquage libre dans un texte : [[Al-Anbiyâ'|الأَنْبِيَاء]] (affiché à gauche, dit à droite).

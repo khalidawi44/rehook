@@ -26,4 +26,5 @@ Rehook est un outil personnel de veille TikTok, de recréation (Remotion) et de 
 - Uniquement des vidéos dans les vidéos Miftâh, jamais d'images fixes (le serveur refuse `kind: "image"` et la recherche automatique ne prend que des vidéos). Ne jamais réintroduire de photo, même en secours.
 - Jamais « mon enfant », « mon petit » ni apostrophe de ce genre dans la narration ni dans le brouillon généré.
 - Voix naturelle (Rémy, sans effet) ou voix importée ; plus jamais Yves.
+- L'arabe se dit en arabe (Fabrice, 14/12/2026) : ﷺ (صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ), « sourate X » et tout passage [[affiché|عربي]] sont lus par la voix arabe (MIFTAH_AR_VOICE, défaut ar-SA-HamedNeural), R roulé, puis recollés à la voix française (`speakMixed`). Noms vocalisés vérifiés dans `SURA_VOC`.
 - Clips préparés ou importés : `data/public/miftah-clips` (+ `.json` avec la source). Time-lapses ISS de NASA JSC Crew Earth Observations (eol.jsc.nasa.gov, domaine public) : couper les cartons de titre et le logo NASA de fin.

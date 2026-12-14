@@ -31,7 +31,7 @@ const MIFTAH_DIR = process.env.MIFTAH_DIR || (process.platform === "win32" && fs
 export const HADITH = {
   text: "Celui qui indique un bien a la même récompense que celui qui le fait.",
   ref: "Rapporté par Muslim (1893)",
-  spoken: "Partage cette vidéo. Le Prophète, paix et bénédiction sur lui, a dit : celui qui indique un bien a la même récompense que celui qui le fait.",
+  spoken: "Partage cette vidéo. Le Prophète ﷺ a dit : celui qui indique un bien a la même récompense que celui qui le fait.",
 };
 export const RECITERS: Record<string, string> = {
   Hani_Rifai_192kbps: "Hani Ar-Rifai",
@@ -203,7 +203,99 @@ function spread(text: string, durationS: number, lead = 0.12): Word[] {
 }
 
 /** Lit « Miftah » à la française, sans accent circonflexe qui gêne certaines voix. */
-const spoken = (t: string) => t.replace(/Miftâh/g, "Miftah").replace(/miftahcoran\.fr/gi, "miftah coran point f r").replace(/ﷺ/g, ", paix et bénédiction sur lui,");
+const spoken = (t: string) => t.replace(/Miftâh/g, "Miftah").replace(/miftahcoran\.fr/gi, "miftah coran point f r");
+
+// ---------- arabe dit en arabe (règle de Fabrice, 14/12/2026) ----------
+// ﷺ, les noms de sourates et tout passage marqué [[affiché|عربي]] sont dits par une voix arabe (R roulé, vraies lettres),
+// le reste par la voix française. Les morceaux sont recollés en un seul fichier.
+const SALLA = "صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ";
+const AR_VOICE = () => process.env.MIFTAH_AR_VOICE || "ar-SA-HamedNeural";
+let suraAr: string[] | null = null;
+/** Noms vocalisés, contrôlés à l'écoute automatique (faster-whisper) : la voix arabe les lit mieux avec les voyelles. */
+const SURA_VOC: Record<number, string> = { 13: "الرَّعْد", 21: "الأَنْبِيَاء", 55: "الرَّحْمَٰن", 78: "النَّبَإِ" };
+async function suraArabicNames(): Promise<string[]> {
+  if (suraAr) return suraAr;
+  const m = await getJson<{ sura: [string, string][] }>(`${SITE}/mushaf.json`, "mushaf.json").catch(() => null);
+  suraAr = m?.sura?.map((x) => x[0]) ?? [];
+  return suraAr;
+}
+export const stripMarks = (t: string) => t.replace(/\[\[([^|\]]+)\|[^\]]+\]\]/g, "$1");
+const noAccent = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+/** Remplacements « écrit → dit en arabe » pour un épisode : ﷺ et le nom de sa sourate. */
+export async function arabicMap(sourate?: number): Promise<Record<string, string>> {
+  const map: Record<string, string> = { "ﷺ": SALLA };
+  if (sourate) {
+    const names = await suraArabicNames();
+    const s = await getJson<{ n: string }>(`${SITE}/s/${pad3(sourate)}.json`, `s-${pad3(sourate)}.json`).catch(() => null);
+    const ar = SURA_VOC[sourate] ?? names[sourate - 1];
+    if (s?.n && ar) {
+      for (const k of [s.n, noAccent(s.n)]) {
+        map[k] = ar;
+        // « sourate Ar-Ra'd » est dit d'un bloc en arabe : « سُورَةُ الرَّعْد ».
+        map["sourate " + k] = "سُورَةُ " + ar;
+      }
+    }
+  }
+  return map;
+}
+type Seg = { lang: "fr" | "ar"; show: string; say: string };
+function segment(text: string, map: Record<string, string>): Seg[] {
+  const keys = Object.keys(map).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(`\\[\\[([^|\\]]+)\\|([^\\]]+)\\]\\]${keys.length ? "|" + keys.join("|") : ""}`, "g");
+  const out: Seg[] = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index! > last) out.push({ lang: "fr", show: text.slice(last, m.index), say: text.slice(last, m.index) });
+    out.push(m[1] ? { lang: "ar", show: m[1], say: m[2] } : { lang: "ar", show: m[0], say: map[m[0]] ?? map[noAccent(m[0])] });
+    last = m.index! + m[0].length;
+  }
+  if (last < text.length) out.push({ lang: "fr", show: text.slice(last), say: text.slice(last) });
+  return out.filter((x) => x.say.trim() && /[\p{L}\p{N}]/u.test(x.say));
+}
+async function speakArabic(text: string, out: string) {
+  const { MsEdgeTTS, OUTPUT_FORMAT } = await import("msedge-tts");
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(AR_VOICE(), OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+  const tmp = out + "-dir";
+  fs.mkdirSync(tmp, { recursive: true });
+  const r = await tts.toFile(tmp, text, { rate: "-4%" });
+  tts.close();
+  await ffmpeg(["-i", r.audioFilePath, "-af", "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,loudnorm=I=-16:TP=-1.5", "-ar", "44100", "-ac", "1", "-b:a", "160k", out]);
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
+/** Comme speak(), mais les passages arabes (map ou [[affiché|عربي]]) sont dits en arabe. */
+export async function speakMixed(text: string, voice: MiftahVoice, dir: string, name: string, map: Record<string, string>) {
+  const segs = segment(text, map);
+  const clean = text.replace(/\[\[([^|\]]+)\|[^\]]+\]\]/g, "$1");
+  if (!segs.some((x) => x.lang === "ar") || voice === "elevenlabs" || voice === "openai") return speak(clean.replace(/ﷺ/g, ", paix et bénédiction sur lui,"), voice, dir, name);
+  const parts: { file: string; d: number; words: Word[] }[] = [];
+  for (const [i, sg] of segs.entries()) {
+    if (sg.lang === "fr") {
+      const r = await speak(sg.say.trim(), voice, dir, `${name}-p${i}`);
+      parts.push({ file: r.file, d: r.durationS, words: r.words });
+    } else {
+      const f = path.join(dir, `${name}-p${i}.mp3`);
+      await speakArabic(sg.say, f);
+      const d = (await mediaDuration(f)) ?? 1;
+      parts.push({ file: f, d, words: spread(sg.show, d, 0.02) });
+    }
+  }
+  // Petit souffle entre les morceaux, puis un seul fichier.
+  const out = path.join(dir, name + ".mp3");
+  const gap = 0.12;
+  const inputs = parts.flatMap((p) => ["-i", p.file]);
+  const fl = parts.map((_, i) => `[${i}:a]aresample=44100,aformat=channel_layouts=mono,apad=pad_dur=${gap}[a${i}]`).join(";") + ";" + parts.map((_, i) => `[a${i}]`).join("") + `concat=n=${parts.length}:v=0:a=1,loudnorm=I=-16:TP=-1.5[o]`;
+  await ffmpeg([...inputs, "-filter_complex", fl, "-map", "[o]", "-ar", "44100", "-b:a", "160k", out]);
+  let t = 0;
+  const words: Word[] = [];
+  for (const p of parts) {
+    for (const w of p.words) words.push({ text: w.text, start: w.start + t, end: w.end + t });
+    t += p.d + gap;
+  }
+  for (const p of parts) fs.rmSync(p.file, { force: true });
+  const d = (await mediaDuration(out)) ?? t;
+  return { file: out, durationS: d, words };
+}
 
 export async function speak(text: string, voice: MiftahVoice, dir: string, name: string): Promise<{ file: string; durationS: number; words: Word[] }> {
   fs.mkdirSync(dir, { recursive: true });
@@ -510,7 +602,7 @@ export function description(req: MiftahReq, ref: string, verseText: string, reci
   const tags = "#coran #quran #islam #apprendrelarabe #miftah";
   const lines = [
     network === "youtube" ? `${req.series}, épisode ${req.episode} : ${req.title} #Shorts` : "",
-    req.question,
+    stripMarks(req.question),
     "",
     `« ${verseText} » (${ref}, traduction Rachid Maach)`,
     `Récitation : ${reciterName}`,
@@ -547,6 +639,7 @@ async function run(job: MiftahJob) {
 
   step("Voix off", 0.1);
   const segs: MiftahSegment[] = [];
+  const arMap = await arabicMap(req.sourate);
   const say = async (text: string, name: string, key = "") => {
     const imp = key && req.imports[key] ? path.join(VOIX_DIR, path.basename(req.imports[key])) : "";
     if (imp && fs.existsSync(imp)) {
@@ -556,7 +649,7 @@ async function run(job: MiftahJob) {
       const d = (await mediaDuration(out)) ?? 3;
       return { file: out, durationS: d, words: spread(text, d) };
     }
-    return speak(text, req.voice, dir, name);
+    return speakMixed(text, req.voice, dir, name, arMap);
   };
   const relOf = (f: string) => `${rel}/${path.basename(f)}`;
   const voiced: { s: (typeof req.scenes)[number]; v: Awaited<ReturnType<typeof say>> }[] = [];
@@ -586,8 +679,8 @@ async function run(job: MiftahJob) {
 
   // Couverture : première image de la vidéo (pour la caler comme couverture à la publication).
   segs.push({ kind: "cover", durationS: 1.4, text: "", audio: null, words: [], visual: visuals[0] });
-  voiced.forEach(({ s, v }, i) => segs.push({ kind: "scene", durationS: v.durationS + M_GAP, text: s.text, onScreen: s.onScreen || "", audio: relOf(v.file), words: v.words, visual: visuals[i] }));
-  if (intro) segs.push({ kind: "scene", durationS: intro.durationS + M_GAP, text: req.verseIntro, onScreen: "", audio: relOf(intro.file), words: intro.words, visual: verseVisual });
+  voiced.forEach(({ s, v }, i) => segs.push({ kind: "scene", durationS: v.durationS + M_GAP, text: stripMarks(s.text), onScreen: s.onScreen || "", audio: relOf(v.file), words: v.words, visual: visuals[i] }));
+  if (intro) segs.push({ kind: "scene", durationS: intro.durationS + M_GAP, text: stripMarks(req.verseIntro), onScreen: "", audio: relOf(intro.file), words: intro.words, visual: verseVisual });
   segs.push({
     kind: "verse",
     durationS: verse.durationS,
@@ -601,7 +694,7 @@ async function run(job: MiftahJob) {
     ref: verse.ref,
     reciter: RECITERS[req.reciter] ?? req.reciter,
   });
-  segs.push({ kind: "question", durationS: qv.durationS + 1.6, text: req.question, audio: relOf(qv.file), words: [], visual: at(1) });
+  segs.push({ kind: "question", durationS: qv.durationS + 1.6, text: stripMarks(req.question), audio: relOf(qv.file), words: [], visual: at(1) });
   segs.push({ kind: "hadith", durationS: hv.durationS + 0.8, text: HADITH.text, onScreen: `« ${HADITH.text} »`, ref: HADITH.ref, audio: relOf(hv.file), words: [], visual: at(2) });
   if (nv) segs.push({ kind: "next", durationS: nv.durationS + 0.6, text: req.next, onScreen: req.next, audio: relOf(nv.file), words: [], visual: at(3) });
   segs.push({ kind: "site", durationS: sv.durationS + 1.8, text: "Apprends l'arabe du Coran, gratuitement", audio: relOf(sv.file), words: [], visual: at(0) });
@@ -783,7 +876,7 @@ export function registerMiftah(app: Express) {
       const voice = (String(req.body?.voice || "naturelle") as MiftahVoice) in VOICES ? (String(req.body?.voice || "naturelle") as MiftahVoice) : "naturelle";
       const dir = path.join(PUB, "essais");
       const name = `essai-${voice}-${Date.now()}`;
-      const r = await speak(text, voice, dir, name);
+      const r = await speakMixed(text, voice, dir, name, await arabicMap(Number(req.body?.sourate) || undefined));
       res.json({ url: `/public/${PUB_REL}/essais/${path.basename(r.file)}`, durationS: r.durationS });
     } catch (e) {
       res.status(500).json({ error: (e as Error).message });
