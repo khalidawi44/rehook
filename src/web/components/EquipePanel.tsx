@@ -18,10 +18,11 @@ type Post = {
   results: Partial<Record<Platform, { status: string; url?: string; detail: string; at: number; capture?: string }>>;
 };
 type Report = { at: number; text: string };
+type VStat = { id: string; url: string; caption: string; postedAt: number | null; views: number; likes: number; comments: number; shares: number };
 type State = {
   settings: { handle: string; slots: string[]; days: number[]; platforms: Platform[]; spacingH: number; visible: boolean };
   posts: Post[];
-  stats: { at: number; followers: number | null; videos: { id: string; url: string; caption: string; postedAt: number | null; views: number; likes: number; comments: number; shares: number }[] }[];
+  stats: { at: number; followers: number | null; videos: VStat[]; instagram?: { followers: number; following: number; posts: number; items: VStat[] } | null }[];
   journal: { at: number; agent: string; text: string }[];
   reports: { veille?: Report; analyse?: Report; strategie?: Report };
   bestHours: { videos: number; enough: boolean; hours: { h: number; n: number; median: number }[] };
@@ -194,9 +195,49 @@ export const EquipePanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
         </div>
         {last ? (
           <>
-            <p className="mt-1 text-sm text-zinc-400">
-              {last.followers != null ? `${last.followers} abonnés · ` : ""}relevé le {when(last.at)}
-            </p>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <div className="rounded-xl border border-zinc-800 p-3">
+                <div className="text-sm font-semibold">📸 Instagram</div>
+                {last.instagram ? (
+                  <div className="mt-1 flex gap-4 text-sm">
+                    <span><b className="text-lg">{last.instagram.followers}</b> abonnés</span>
+                    <span><b className="text-lg">{last.instagram.posts}</b> publications</span>
+                    <span><b className="text-lg">{last.instagram.items.reduce((a, v) => a + v.likes, 0)}</b> j'aime (derniers posts)</span>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-zinc-500">Pas lus : connecte Instagram dans « Connecter mes comptes », puis « Relever maintenant ».</p>
+                )}
+              </div>
+              <div className="rounded-xl border border-zinc-800 p-3">
+                <div className="text-sm font-semibold">🎵 TikTok</div>
+                <div className="mt-1 flex gap-4 text-sm">
+                  <span><b className="text-lg">{last.followers ?? "?"}</b> abonnés</span>
+                  <span><b className="text-lg">{last.videos.length}</b> vidéos relevées</span>
+                  <span><b className="text-lg">{last.videos.reduce((a, v) => a + v.views, 0)}</b> vues</span>
+                </div>
+              </div>
+            </div>
+            <p className="mt-1 text-xs text-zinc-500">Relevé le {when(last.at)}</p>
+            {last.instagram?.items.length ? (
+              <div className="mt-2 max-h-80 overflow-auto">
+                <div className="text-sm font-semibold">Derniers posts Instagram</div>
+                <table className="w-full text-left text-xs">
+                  <thead className="text-zinc-400">
+                    <tr><th className="p-1">Publié</th><th className="p-1">Vues</th><th className="p-1">J'aime</th><th className="p-1">Comm.</th><th className="p-1">Post</th></tr>
+                  </thead>
+                  <tbody>
+                    {last.instagram.items.map((v) => (
+                      <tr key={v.id} className="border-t border-zinc-800">
+                        <td className="p-1">{v.postedAt ? new Date(v.postedAt * 1000).toLocaleString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "?"}</td>
+                        <td className="p-1">{v.views || "-"}</td><td className="p-1">{v.likes}</td><td className="p-1">{v.comments}</td>
+                        <td className="p-1"><a className="underline" href={v.url} target="_blank" rel="noreferrer">{v.caption.slice(0, 50) || "voir"}</a></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+            <div className="mt-2 text-sm font-semibold">Vidéos TikTok</div>
             <p className="mt-2 text-sm">
               {s.bestHours.enough
                 ? `Heures qui marchent le mieux : ${s.bestHours.hours.slice(0, 3).map((h) => `${h.h} h (${h.median} vues)`).join(", ")}.`

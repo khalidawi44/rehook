@@ -12,6 +12,10 @@ export type Platform = "tiktok" | "instagram" | "youtube";
 const PROFILE = path.join(DATA_DIR, "navigateur-publication");
 let ctx: BrowserContext | null = null;
 let closer: NodeJS.Timeout | null = null;
+// Fenêtre visible (connexion ou publication) : quand et pourquoi elle a été ouverte, et publications en cours.
+let ctxVisible = false;
+let openedAt = 0;
+let busy = 0;
 
 async function context(visible = true): Promise<BrowserContext> {
   if (ctx) return ctx;
@@ -25,6 +29,8 @@ async function context(visible = true): Promise<BrowserContext> {
   } catch {
     ctx = await chromium.launchPersistentContext(PROFILE, opts);
   }
+  ctxVisible = visible;
+  openedAt = Date.now();
   ctx.on("close", () => (ctx = null));
   return ctx;
 }
@@ -41,6 +47,13 @@ function closeLater(ms = 10 * 60_000) {
  */
 export async function loggedPage(): Promise<Page | null> {
   if (!ctx && !fs.existsSync(path.join(PROFILE, "Default"))) return null;
+  // Lire les chiffres ne doit jamais ouvrir de fenêtre. Si la fenêtre visible est ouverte : on attend qu'elle ne
+  // serve plus (connexion récente ou publication en cours), puis on la referme pour lire en arrière-plan.
+  if (ctx && ctxVisible) {
+    if (busy > 0 || Date.now() - openedAt < 15 * 60_000) return null;
+    await ctx.close().catch(() => {});
+    ctx = null;
+  }
   const wasOpen = !!ctx;
   const c = await context(false);
   if (!wasOpen) closeLater();
@@ -166,6 +179,12 @@ async function youtube(page: Page, j: Job, log: Log) {
 
 export async function publishTo(pf: Platform, j: Job, log: Log): Promise<{ url: string; detail: string }> {
   if (!fs.existsSync(j.file)) throw new Error("fichier introuvable : " + j.file);
+  busy++;
+  if (ctx && !ctxVisible && j.visible) {
+    // Profil ouvert en arrière-plan pour lire des chiffres : on le rouvre en fenêtre pour publier sous tes yeux.
+    await ctx.close().catch(() => {});
+    ctx = null;
+  }
   const c = await context(j.visible);
   const page = await c.newPage();
   try {
@@ -178,6 +197,53 @@ export async function publishTo(pf: Platform, j: Job, log: Log): Promise<{ url: 
     throw err;
   } finally {
     await page.close().catch(() => {});
+    busy--;
     closeLater();
+  }
+}
+
+/**
+ * Chiffres Instagram du compte (abonnés, publications, et pour les derniers posts : vues, j'aime, commentaires),
+ * lus en arrière-plan avec la session Instagram de « Connecter mes comptes ». null si pas de session ou si refusé.
+ */
+export async function instagramStats(handle: string, log: Log): Promise<{ followers: number; following: number; posts: number; items: { id: string; url: string; caption: string; postedAt: number | null; views: number; likes: number; comments: number; shares: number }[] } | null> {
+  const page = await loggedPage();
+  if (!page) {
+    log("Instagram : navigateur connecté indisponible (fenêtre de connexion ou publication en cours, ou jamais connecté).");
+    return null;
+  }
+  try {
+    await page.goto("https://www.instagram.com/", { waitUntil: "domcontentloaded", timeout: 45_000 });
+    const r = await page.evaluate(async (u: string) => {
+      const res = await fetch(`https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(u)}`, { headers: { "x-ig-app-id": "936619743392459" }, credentials: "include" });
+      return { status: res.status, body: res.ok ? await res.json() : null };
+    }, handle);
+    if (!r.body?.data?.user) {
+      log(`Instagram : profil @${handle} non lu (réponse ${r.status}). Vérifie que tu es connecté à Instagram dans « Connecter mes comptes ».`);
+      return null;
+    }
+    const u = r.body.data.user;
+    type Edge = { node: { id: string; shortcode: string; taken_at_timestamp?: number; is_video?: boolean; video_view_count?: number; video_play_count?: number; edge_liked_by?: { count: number }; edge_media_preview_like?: { count: number }; edge_media_to_comment?: { count: number }; edge_media_to_caption?: { edges: { node: { text: string } }[] } } };
+    const edges: Edge[] = u.edge_owner_to_timeline_media?.edges ?? [];
+    return {
+      followers: u.edge_followed_by?.count ?? 0,
+      following: u.edge_follow?.count ?? 0,
+      posts: u.edge_owner_to_timeline_media?.count ?? edges.length,
+      items: edges.map(({ node: n }) => ({
+        id: n.id,
+        url: `https://www.instagram.com/p/${n.shortcode}/`,
+        caption: (n.edge_media_to_caption?.edges?.[0]?.node.text ?? "").slice(0, 160),
+        postedAt: n.taken_at_timestamp ?? null,
+        views: n.video_play_count ?? n.video_view_count ?? 0,
+        likes: n.edge_liked_by?.count ?? n.edge_media_preview_like?.count ?? 0,
+        comments: n.edge_media_to_comment?.count ?? 0,
+        shares: 0,
+      })),
+    };
+  } catch (e) {
+    log(`Instagram : ${(e as Error).message.slice(0, 160)}`);
+    return null;
+  } finally {
+    await page.close().catch(() => {});
   }
 }

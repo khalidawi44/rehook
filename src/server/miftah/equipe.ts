@@ -13,7 +13,7 @@ import { DATA_DIR, RENDERS_DIR } from "../paths.js";
 import { miftahEvents, miftahJobs, type MiftahJob } from "./index.js";
 import { browserCollectAccount, browserCollectHashtag } from "../providers/tiktok-browser.js";
 import { fetchTikTokProfile } from "../providers/tiktok-page.js";
-import { openLoginWindow, publishTo, sessionStatus, type Platform } from "./publier.js";
+import { instagramStats, openLoginWindow, publishTo, sessionStatus, type Platform } from "./publier.js";
 
 const DIR = path.join(DATA_DIR, "miftah", "equipe");
 const FILE = path.join(DIR, "equipe.json");
@@ -43,7 +43,7 @@ type Report = { at: number; text: string };
 type State = {
   settings: { handle: string; slots: string[]; days: number[]; platforms: Platform[]; spacingH: number; visible: boolean };
   posts: Post[];
-  stats: { at: number; followers: number | null; videos: VideoStat[] }[];
+  stats: { at: number; followers: number | null; videos: VideoStat[]; instagram?: { followers: number; following: number; posts: number; items: VideoStat[] } | null }[];
   journal: { at: number; agent: string; text: string }[];
   reports: { veille?: Report; analyse?: Report; strategie?: Report };
   lastRun: Record<string, number>;
@@ -245,16 +245,20 @@ export function bestHours() {
   return { videos: vids.length, enough: vids.length >= 8 && hours.filter((x) => x.n >= 2).length >= 2, hours };
 }
 async function runStats() {
-  const vids = await browserCollectAccount(st.settings.handle, 60, (l) => journal("Analyste", l));
+  const vids = await browserCollectAccount(st.settings.handle, 60, (l) => journal("Analyste", l), true);
   const videos: VideoStat[] = vids.map((v) => ({ id: v.externalId, url: v.url, caption: v.caption.slice(0, 160), postedAt: v.postedAt ?? null, ...v.stats, at: Date.now() }));
   let followers = vids[0]?.account.followers ?? null;
   // Les abonnés se lisent aussi sur la page publique du profil, sans navigateur.
   if (followers == null) followers = await fetchTikTokProfile(st.settings.handle).then((p) => p.followers).catch(() => null);
-  st.stats.unshift({ at: Date.now(), followers, videos });
+  // Instagram : abonnés et derniers posts, avec la session de « Connecter mes comptes ».
+  const ig = await instagramStats(st.settings.handle, (l) => journal("Analyste", l));
+  const instagram = ig ? { followers: ig.followers, following: ig.following, posts: ig.posts, items: ig.items.map((x) => ({ ...x, at: Date.now() })) } : null;
+  st.stats.unshift({ at: Date.now(), followers, videos, instagram });
   st.stats = st.stats.slice(0, 120);
   st.lastRun.stats = Date.now();
   save();
-  journal("Analyste", `${videos.length} vidéos relevées sur @${st.settings.handle}${followers != null ? `, ${followers} abonnés` : ""}.`);
+  journal("Analyste", `TikTok : ${videos.length} vidéos relevées sur @${st.settings.handle}${followers != null ? `, ${followers} abonnés` : ""}.`);
+  journal("Analyste", ig ? `Instagram : ${ig.followers} abonnés, ${ig.posts} publications, ${ig.items.length} derniers posts relevés.` : "Instagram : chiffres non lus (voir la ligne au-dessus).");
 }
 async function runAnalyse() {
   if (!st.stats.length) await runStats();
@@ -267,6 +271,17 @@ async function runAnalyse() {
     `Vidéos relevées : ${s?.videos.length ?? 0}.`,
     "Meilleures vidéos :",
     ...top.map((v) => `- ${v.views} vues, ${v.likes} j'aime, ${v.comments} commentaires, ${v.shares} partages : ${v.caption.slice(0, 70)}`),
+    ...(() => {
+      const ig = s?.instagram;
+      if (!ig) return ["Instagram : pas de chiffres (connecte Instagram dans « Connecter mes comptes »)."];
+      const pig = st.stats.find((x) => x.at < Date.now() - 6.5 * 86400_000 && x.instagram)?.instagram;
+      const best = [...ig.items].sort((a, b) => b.views + b.likes * 10 - (a.views + a.likes * 10)).slice(0, 5);
+      return [
+        `Instagram : ${ig.followers} abonnés${pig ? ` (${ig.followers - pig.followers >= 0 ? "+" : ""}${ig.followers - pig.followers} en une semaine)` : ""}, ${ig.posts} publications.`,
+        "Meilleurs posts Instagram :",
+        ...best.map((v) => `- ${v.views ? `${v.views} vues, ` : ""}${v.likes} j'aime, ${v.comments} commentaires : ${v.caption.slice(0, 70) || v.url}`),
+      ];
+    })(),
     b.enough
       ? `Heures de publication qui marchent le mieux pour ce compte (médiane des vues) : ${b.hours.slice(0, 3).map((x) => `${x.h} h (${x.median} vues, ${x.n} vidéos)`).join(", ")}.`
       : `Pas encore assez de vidéos pour choisir les heures à partir de tes chiffres (${b.videos} relevées, il en faut au moins 8 réparties sur plusieurs heures). Le créneau actuel reste un point de départ.`,

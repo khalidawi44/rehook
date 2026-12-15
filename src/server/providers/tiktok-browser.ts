@@ -49,6 +49,8 @@ async function collectFromPages(
   urls: { url: string; source: string; handleHint?: string; tag?: string }[],
   perPage: number,
   log: Logger,
+  /** Lire avec le navigateur connecté (équipe Miftâh). La collecte générale (toutes les 2 min) reste anonyme : elle ne doit pas réveiller ce navigateur. */
+  useLogged = false,
 ): Promise<CollectedVideo[]> {
   // D'abord le navigateur connecté (profil de « Connecter mes comptes ») : TikTok y sert les listes de vidéos.
   // Sinon un Chromium anonyme, à qui TikTok renvoie souvent des listes vides.
@@ -57,7 +59,7 @@ async function collectFromPages(
   let logged = false;
   try {
     const { loggedPage } = await import("../miftah/publier.js");
-    const lp = await loggedPage();
+    const lp = useLogged ? await loggedPage() : null;
     if (lp) {
       page = lp;
       logged = true;
@@ -234,14 +236,14 @@ export async function browserCollectExploreCategories(perPage: number, log: Logg
   return [...out.values()];
 }
 
-export async function browserCollectAccount(handle: string, perPage: number, log: Logger) {
+export async function browserCollectAccount(handle: string, perPage: number, log: Logger, useLogged = false) {
   const h = handle.replace(/^@/, "");
-  return collectFromPages([{ url: `https://www.tiktok.com/@${h}`, source: "account", handleHint: h }], perPage, log);
+  return collectFromPages([{ url: `https://www.tiktok.com/@${h}`, source: "account", handleHint: h }], perPage, log, useLogged);
 }
 
-export async function browserCollectHashtag(tag: string, perPage: number, log: Logger) {
+export async function browserCollectHashtag(tag: string, perPage: number, log: Logger, useLogged = false) {
   const t = tag.replace(/^#/, "");
-  return collectFromPages([{ url: `https://www.tiktok.com/tag/${encodeURIComponent(t)}`, source: "hashtag", tag: t.toLowerCase() }], perPage, log);
+  return collectFromPages([{ url: `https://www.tiktok.com/tag/${encodeURIComponent(t)}`, source: "hashtag", tag: t.toLowerCase() }], perPage, log, useLogged);
 }
 
 export async function browserCollectKeyword(keyword: string, perPage: number, log: Logger) {
