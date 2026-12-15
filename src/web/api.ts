@@ -153,13 +153,14 @@ export type MontageRequest = {
   cover?: { atS: number; title: string } | null;
   overlays?: Overlay[];
   padColor?: string;
+  outKind?: "video" | "mp3" | "wav";
 };
 export type MontageSources = {
   videos: { imported?: boolean; id: string; name: string; handle: string; durationS: number | null; cover: string | null; url: string; views: number; postedAt: number | null; favorite: boolean; followed: boolean }[];
   captures: { id: string; name: string; durationS: number; url: string }[];
   renders: { id: string; name: string; url: string }[];
 };
-export type MontageJob = { id: string; name: string; status: "running" | "done" | "error"; progress: number; url: string | null; error: string | null; createdAt: number; durationS: number; coverUrl?: string | null };
+export type MontageJob = { id: string; name: string; status: "running" | "done" | "error"; progress: number; url: string | null; error: string | null; createdAt: number; durationS: number; coverUrl?: string | null; kind?: "video" | "mp3" | "wav" };
 export type Project = { id: string; name: string; updatedAt: number; state?: unknown };
 export type Idea = {
   title: string;
@@ -447,6 +448,7 @@ export const api = {
   montages: () => req<MontageJob[]>("/api/montage"),
   montage: (id: string) => req<MontageJob>(`/api/montage/${id}`),
   startMontageFormats: (montage: MontageRequest, formats: { w: number; h: number; label: string }[], mode: "blur" | "crop" | "bars") => req<MontageJob[]>("/api/montage/formats", { method: "POST", body: JSON.stringify({ montage, formats, mode }) }),
+  montageToMusic: (id: string) => req<{ file: string }>(`/api/montage/${encodeURIComponent(id)}/to-music`, { method: "POST" }),
   startMontage: (body: MontageRequest) => req<MontageJob>("/api/montage", { method: "POST", body: JSON.stringify(body) }),
   loadPack: (name: string) => req<{ accounts: number; videos: number; errors: string[] }>(`/api/packs/${name}`, { method: "POST", body: "{}" }),
 };

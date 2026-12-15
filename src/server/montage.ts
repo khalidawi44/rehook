@@ -189,6 +189,8 @@ export type MontageRequest = {
   cover?: { atS: number; title: string } | null;
   overlays?: Overlay[];
   padColor?: string;
+  /** Sortie : vidéo MP4 (par défaut) ou seulement le son du montage, en MP3 ou en WAV. */
+  outKind?: "video" | "mp3" | "wav";
 };
 
 export type MontageJob = {
@@ -202,6 +204,7 @@ export type MontageJob = {
   createdAt: number;
   durationS: number;
   coverUrl?: string | null;
+  kind?: "video" | "mp3" | "wav";
 };
 
 const jobs = new Map<string, MontageJob>();
@@ -770,6 +773,32 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
   jobs.set(id, job);
   tagItem("montage", id);
 
+  const kind = req.outKind ?? "video";
+  job.kind = kind;
+  if (kind !== "video") {
+    // Son seul : la bande son du montage (clips, voix, musique, fondus) sans image, ni sous-titres, ni couverture.
+    (async () => {
+      const { files, audios } = await prepare(req, (l) => console.log("[rehook] montage :", l));
+      const g = await buildGraph(req, files, audios, false);
+      job.durationS = g.total;
+      fs.mkdirSync(RENDERS_DIR, { recursive: true });
+      const outName = `montage-${id}.${kind}`;
+      const codec = kind === "mp3" ? ["-c:a", "libmp3lame", "-b:a", "320k"] : ["-c:a", "pcm_s16le", "-ar", "48000"];
+      await runFfmpeg([...g.args, "-filter_complex", g.filters.join(";"), "-map", g.aOut, "-vn", ...codec, "-t", g.total.toFixed(3), outName], RENDERS_DIR, g.total, (p) => (job.progress = p));
+      const out = path.join(RENDERS_DIR, outName);
+      job.durationS = (await mediaDuration(out)) ?? g.total;
+      job.output = out;
+      job.url = `/renders/${outName}`;
+      job.progress = 1;
+      job.status = "done";
+    })().catch((e) => {
+      job.status = "error";
+      job.error = (e as Error).message;
+      console.error("[rehook] montage son :", job.error);
+    });
+    return job;
+  }
+
   (async () => {
     const { files, audios } = await prepare(req, (l) => console.log("[rehook] montage :", l));
     const g = await buildGraph(req, files, audios, true);
@@ -838,6 +867,7 @@ function convertGraph(W: number, H: number, mode: FormatMode): string {
 
 /** Lance la vidéo finale, puis ses déclinaisons dans les formats demandés (une tâche par fichier, visibles tout de suite). */
 export async function startMontageFormats(req: MontageRequest, formats: OutFormat[], mode: FormatMode): Promise<MontageJob[]> {
+  if (req.outKind && req.outKind !== "video") return [await startMontage(req)];
   const master = await startMontage(req);
   const even = (n: number) => Math.max(16, Math.round(n / 2) * 2);
   const W0 = even(req.width);
@@ -878,4 +908,11 @@ export async function startMontageFormats(req: MontageRequest, formats: OutForma
     }
   })();
   return [master, ...pending.map((p) => p.job)];
+}
+
+/** Range le son exporté d'un montage dans « Mes musiques » (réutilisable dans d'autres montages). */
+export async function montageToMusic(id: string): Promise<{ file: string }> {
+  const j = jobs.get(id);
+  if (!j?.output || j.status !== "done" || !fs.existsSync(j.output)) throw new Error("Export introuvable");
+  return saveMusic(fs.readFileSync(j.output), j.name);
 }

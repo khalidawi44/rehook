@@ -29,7 +29,7 @@ import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
 import { ensureSourceFile, lastSourceError } from "./recreate/analyze.js";
-import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
+import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -626,6 +626,7 @@ const MontageSchema = z.object({
   cover: z.object({ atS: z.number().min(0), title: z.string().max(120) }).nullable().optional(),
   overlays: z.array(OverlaySchema).max(40).optional(),
   padColor: z.string().max(9).optional(),
+  outKind: z.enum(["video", "mp3", "wav"]).optional(),
 });
 function parseMontage(body: unknown): MontageRequest | string {
   const parsed = MontageSchema.safeParse(body);
@@ -639,6 +640,14 @@ app.post(
     const r = parseMontage(req.body);
     if (typeof r === "string") return void res.status(400).json({ error: r });
     res.json(await startMontage(r));
+  }),
+);
+app.post(
+  "/api/montage/:id/to-music",
+  asyncRoute(async (req, res) => {
+    const r = await montageToMusic(String(req.params.id));
+    tagItem("music", r.file);
+    res.json(r);
   }),
 );
 app.post(

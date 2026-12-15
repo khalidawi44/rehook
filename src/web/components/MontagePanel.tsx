@@ -318,6 +318,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const [tool, setTool] = useState<"clip" | "music" | "subs" | "texts" | "layers" | "export">("clip");
   const [overlays, setOverlays] = useState<Overlay[]>([]);
   const [padColor, setPadColor] = useState("#000000");
+  // Sortie de l'export : vidéo MP4, ou seulement le son (MP3, WAV).
+  const [outKind, setOutKind] = useState<"video" | "mp3" | "wav">("video");
   // Musique
   const [music, setMusic] = useState<MusicTrack[]>([]);
   const [musicSel, setMusicSel] = useState("");
@@ -850,16 +852,17 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     cover: cover.on ? { atS: cover.atS, title: cover.title } : null,
     overlays,
     padColor,
+    outKind,
   });
 
   const exportNow = async () => {
     if (!clips.length) return notify("Ajoute au moins un clip");
     try {
-      const extra = OUT_FORMATS.filter((f) => outFormats.includes(f.key) && (f.w !== out.w || f.h !== out.h));
+      const extra = outKind === "video" ? OUT_FORMATS.filter((f) => outFormats.includes(f.key) && (f.w !== out.w || f.h !== out.h)) : [];
       const made = extra.length ? await api.startMontageFormats(request(), extra.map((f) => ({ w: f.w, h: f.h, label: f.short })), formatMode) : [await api.startMontage(request())];
       setExports((e) => [...made, ...e]);
       setTool("export");
-      notify(extra.length ? `Export lancé : la vidéo finale, puis ${extra.length} autre(s) format(s).` : "Export lancé : un seul fichier, tous les morceaux assemblés.");
+      notify(outKind !== "video" ? `Export du son lancé : un fichier ${outKind.toUpperCase()}.` : extra.length ? `Export lancé : la vidéo finale, puis ${extra.length} autre(s) format(s).` : "Export lancé : un seul fichier, tous les morceaux assemblés.");
     } catch (e) {
       notify((e as Error).message);
     }
@@ -1866,6 +1869,15 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
 
               {tool === "export" ? (
                 <div className="space-y-3">
+                  <div className="rounded-lg border border-zinc-700 p-2">
+                    <div className="mb-1 text-sm font-medium">Que veux-tu sortir ?</div>
+                    <div className="flex flex-wrap gap-1">
+                      {([["video", "🎬 Vidéo MP4"], ["mp3", "🎵 Son MP3"], ["wav", "🎵 Son WAV"]] as const).map(([k, l]) => (
+                        <button key={k} onClick={() => setOutKind(k)} className={`rounded-lg border px-3 py-1.5 text-xs ${outKind === k ? "border-green-500 text-green-300" : "border-zinc-700 hover:bg-zinc-800"}`}>{outKind === k ? "✓ " : ""}{l}</button>
+                      ))}
+                    </div>
+                    {outKind !== "video" ? <p className="mt-1 text-xs text-zinc-400">Seulement le son du montage : les morceaux coupés, leurs volumes, la musique et les fondus. Les images, textes et sous-titres ne sont pas dans le fichier. {outKind === "mp3" ? "MP3 320 kb/s, léger." : "WAV 48 kHz, sans perte, plus lourd."}</p> : null}
+                  </div>
                   <div className="flex flex-wrap gap-1">
                     <button onClick={() => setAutoOut(!autoOut)} title="Le cadre prend la forme de la première vidéo du montage" className={`rounded-lg border px-2 py-1 text-xs ${autoOut ? "border-green-500 text-green-300" : "border-zinc-700 hover:bg-zinc-800"}`}>Auto (forme de la vidéo)</button>
                     {PRESETS.map((p) => (
@@ -1899,6 +1911,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                       </>
                     ) : null}
                   </div>
+                  {outKind === "video" ? (
                   <div className="rounded-lg border border-zinc-700 p-2">
                     <div className="text-sm font-medium">Sortir aussi dans d'autres formats</div>
                     <p className="text-xs text-zinc-400">La vidéo finale est faite au format du montage ({out.w}x{out.h}), puis déclinée. Tout (gomme, logos, textes) est repris tel quel.</p>
@@ -1924,8 +1937,9 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                       <button onClick={() => setOutFormats([])} className="rounded-lg border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Aucun</button>
                     </div>
                   </div>
+                  ) : null}
                   <button onClick={exportNow} disabled={!clips.length} className="w-full rounded-xl bg-green-500 px-4 py-2 text-sm font-semibold text-black hover:bg-green-400 disabled:opacity-50">
-                    Exporter la vidéo finale en un seul fichier MP4 ({clips.length > 1 ? `${clips.length} morceaux assemblés, ` : ""}{fmtS(total)}{outFormats.length ? `, + ${OUT_FORMATS.filter((f) => outFormats.includes(f.key) && (f.w !== out.w || f.h !== out.h)).length} autre(s) format(s)` : ""}{cues.length ? `, ${cues.length} sous-titres` : ""}{texts.length ? `, ${texts.length} texte(s)` : ""})
+                    {outKind !== "video" ? `Exporter le son en un seul fichier ${outKind.toUpperCase()} (${clips.length > 1 ? `${clips.length} morceaux assemblés, ` : ""}${fmtS(total)})` : <>Exporter la vidéo finale en un seul fichier MP4 ({clips.length > 1 ? `${clips.length} morceaux assemblés, ` : ""}{fmtS(total)}{outFormats.length ? `, + ${OUT_FORMATS.filter((f) => outFormats.includes(f.key) && (f.w !== out.w || f.h !== out.h)).length} autre(s) format(s)` : ""}{cues.length ? `, ${cues.length} sous-titres` : ""}{texts.length ? `, ${texts.length} texte(s)` : ""})</>}
                   </button>
                   <ul className="space-y-2">
                     {exports.map((e) => (
@@ -1939,12 +1953,16 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                         {e.status === "error" ? <div className="mt-1 text-xs text-red-300">{e.error}</div> : null}
                         {e.url ? (
                           <div className="mt-2 flex gap-2">
-                            <video src={e.url} controls className="h-36 rounded bg-black" />
+                            {e.kind === "mp3" || e.kind === "wav" ? <audio src={e.url} controls className="w-56 self-center" /> : <video src={e.url} controls className="h-36 rounded bg-black" />}
                             {e.coverUrl ? <img src={e.coverUrl} alt="" className="h-36 rounded" /> : null}
                             <div className="flex flex-col justify-end gap-1">
-                              <button onClick={() => setPublish({ source: { kind: "montage", id: e.id }, title: e.name })} className="rounded-lg bg-green-500 px-3 py-1.5 text-xs font-semibold text-black hover:bg-green-400">📣 Publier partout</button>
+                              {e.kind === "mp3" || e.kind === "wav" ? (
+                                <button onClick={() => api.montageToMusic(e.id).then((r) => { notify(`Ajouté à Mes musiques : ${r.file}`); loadMusic(); }).catch((x: Error) => notify(x.message))} className="rounded-lg bg-green-500 px-3 py-1.5 text-xs font-semibold text-black hover:bg-green-400">🎵 Ajouter à Mes musiques</button>
+                              ) : (
+                                <button onClick={() => setPublish({ source: { kind: "montage", id: e.id }, title: e.name })} className="rounded-lg bg-green-500 px-3 py-1.5 text-xs font-semibold text-black hover:bg-green-400">📣 Publier partout</button>
+                              )}
                               {e.coverUrl ? <a href={e.coverUrl} download className="rounded-lg border border-zinc-700 px-3 py-1.5 text-center text-xs hover:bg-zinc-800">Couverture</a> : null}
-                              <a href={e.url} download className="rounded-lg border border-zinc-700 px-3 py-1.5 text-center text-xs hover:bg-zinc-800">Télécharger</a>
+                              <a href={e.url} download={`${(e.name || "montage").replace(/[\\/:*?"<>|]/g, "")}.${e.kind && e.kind !== "video" ? e.kind : "mp4"}`} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-center text-xs hover:bg-zinc-800">Télécharger{e.kind && e.kind !== "video" ? ` ${e.kind.toUpperCase()}` : ""}</a>
                             </div>
                           </div>
                         ) : null}
