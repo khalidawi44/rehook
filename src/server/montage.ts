@@ -174,6 +174,8 @@ export type Clip = {
 };
 /** Calque posé sur toute la vidéo : image (sticker, logo) ou vidéo incrustée (PiP). Positions et taille en fraction de l'image. */
 export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded"; /** Hauteur libre (fraction de la hauteur de l'image) : sans elle, les proportions d'origine sont gardées. */ h?: number; flipH?: boolean; flipV?: boolean; /** Fond de couleur derrière l'élément, avec une marge (fraction de sa largeur). */ bg?: { color: string; pad: number } | null; /** Contour de couleur (épaisseur en fraction de la largeur). */ border?: { color: string; size: number } | null; /** Rend transparente une couleur de l'image (fond uni). */ removeBg?: { color: string; tol: number } | null; };
+/** Son posé sur la timeline (piste son) : un fichier de Mes musiques, placé à « start » (s), coupé de inS à outS dans le fichier. Il peut déborder sur plusieurs clips. */
+export type SoundItem = { id: string; file: string; start: number; inS: number; outS: number; volume?: number; fadeInS?: number; fadeOutS?: number };
 export type MusicOptions = { file: string; volume?: number; startS?: number; fadeInS?: number; fadeOutS?: number; duck?: boolean; /** Son seul sans clip : durée gardée (0 ou absent = jusqu'à la fin du morceau). */ lenS?: number };
 export type MontageRequest = {
   name?: string;
@@ -190,6 +192,8 @@ export type MontageRequest = {
   cover?: { atS: number; title: string } | null;
   overlays?: Overlay[];
   padColor?: string;
+  /** Sons posés sur la piste son. */
+  sounds?: SoundItem[];
   /** Sortie : vidéo MP4 (par défaut) ou seulement le son du montage, en MP3 ou en WAV. */
   outKind?: "video" | "mp3" | "wav";
 };
@@ -735,7 +739,45 @@ async function buildGraph(req: MontageRequest, files: string[], audios: boolean[
     }
     aOut = "[amix]";
   }
+  if (req.sounds?.length) {
+    const labels = addSounds(req.sounds, args, filters, total);
+    if (labels.length) {
+      filters.push(`${aOut}${labels.join("")}amix=inputs=${labels.length + 1}:duration=first:dropout_transition=0:normalize=0[asnd]`);
+      aOut = "[asnd]";
+    }
+  }
   return { args, filters, vOut, aOut, total };
+}
+
+/** Ajoute les sons de la piste son (entrées + filtres) et rend leurs étiquettes à mixer. */
+function addSounds(sounds: SoundItem[], args: string[], filters: string[], total: number): string[] {
+  const labels: string[] = [];
+  sounds.forEach((snd, k) => {
+    const f = path.join(MUSIC_DIR, path.basename(snd.file));
+    if (!fs.existsSync(f) || snd.start >= total) return;
+    const idx = args.filter((a) => a === "-i").length;
+    args.push("-i", f);
+    const len = Math.max(0.05, Math.min(snd.outS - snd.inS, total - snd.start));
+    const ch = [`atrim=start=${Math.max(0, snd.inS).toFixed(3)}:duration=${len.toFixed(3)}`, "asetpts=PTS-STARTPTS", "aresample=48000", "aformat=sample_fmts=fltp:channel_layouts=stereo", `volume=${(snd.volume ?? 1).toFixed(3)}`];
+    const fi = Math.min(snd.fadeInS ?? 0, len / 2);
+    const fo = Math.min(snd.fadeOutS ?? 0, len / 2);
+    if (fi > 0) ch.push(`afade=t=in:st=0:d=${fi.toFixed(3)}`);
+    if (fo > 0) ch.push(`afade=t=out:st=${(len - fo).toFixed(3)}:d=${fo.toFixed(3)}`);
+    const ms = Math.round(Math.max(0, snd.start) * 1000);
+    ch.push(`adelay=${ms}|${ms}`);
+    filters.push(`[${idx}:a]${ch.join(",")}[snd${k}]`);
+    labels.push(`[snd${k}]`);
+  });
+  return labels;
+}
+
+/** Durée d'un montage sans vidéo : la musique de fond et les sons de la piste son. */
+export function audioOnlyLength(req: MontageRequest, musicDur: number): number {
+  const m = req.music;
+  const start = Math.max(0, m?.startS ?? 0);
+  const mlen = m ? Math.max(0, Math.min(musicDur - start, m.lenS && m.lenS > 0 ? m.lenS : musicDur - start)) : 0;
+  const send = Math.max(0, ...(req.sounds ?? []).map((x) => x.start + Math.max(0, x.outS - x.inS)));
+  return Math.max(0.1, mlen, send);
 }
 
 async function prepare(req: MontageRequest, log: (l: string) => void = () => {}) {
@@ -784,25 +826,37 @@ export async function transcribeMontage(req: MontageRequest, language: string | 
   }
 }
 
-/** Son seul, sans aucun clip : le morceau choisi, coupé (départ, durée), au volume et avec ses fondus. */
+/** Son seul, sans aucun clip : la musique de fond (coupée, volume, fondus) et les sons de la piste son, mixés. */
 async function renderMusicOnly(req: MontageRequest, outName: string, onProgress: (p: number) => void): Promise<number> {
   const m = req.music;
   const file = m?.file ? path.join(MUSIC_DIR, path.basename(m.file)) : "";
-  if (!m || !fs.existsSync(file)) throw new Error("Choisis une musique (onglet Musique) pour exporter un son sans vidéo");
-  const dur = (await mediaDuration(file)) ?? 0;
-  const start = Math.max(0, Math.min(m.startS ?? 0, Math.max(0, dur - 0.1)));
-  const len = Math.max(0.1, Math.min(dur - start, m.lenS && m.lenS > 0 ? m.lenS : dur - start));
-  const af = [`volume=${(m.volume ?? 1).toFixed(3)}`];
-  if (m.fadeInS) af.push(`afade=t=in:st=0:d=${Math.min(m.fadeInS, len / 2).toFixed(3)}`);
-  if (m.fadeOutS) af.push(`afade=t=out:st=${Math.max(0, len - Math.min(m.fadeOutS, len / 2)).toFixed(3)}:d=${Math.min(m.fadeOutS, len / 2).toFixed(3)}`);
+  const hasMusic = !!m && fs.existsSync(file);
+  if (!hasMusic && !req.sounds?.length) throw new Error("Choisis une musique ou pose un son sur la piste son pour exporter un son sans vidéo");
+  const dur = hasMusic ? ((await mediaDuration(file)) ?? 0) : 0;
+  const total = audioOnlyLength(hasMusic ? req : { ...req, music: null }, dur);
+  const args: string[] = ["-f", "lavfi", "-t", total.toFixed(3), "-i", "anullsrc=r=48000:cl=stereo"];
+  const filters: string[] = [];
+  const labels: string[] = [];
+  if (hasMusic && m) {
+    const start = Math.max(0, Math.min(m.startS ?? 0, Math.max(0, dur - 0.1)));
+    const len = Math.max(0.1, Math.min(dur - start, m.lenS && m.lenS > 0 ? m.lenS : dur - start));
+    args.push("-i", file);
+    const ch = [`atrim=start=${start.toFixed(3)}:duration=${len.toFixed(3)}`, "asetpts=PTS-STARTPTS", "aresample=48000", "aformat=sample_fmts=fltp:channel_layouts=stereo", `volume=${(m.volume ?? 1).toFixed(3)}`];
+    if (m.fadeInS) ch.push(`afade=t=in:st=0:d=${Math.min(m.fadeInS, len / 2).toFixed(3)}`);
+    if (m.fadeOutS) ch.push(`afade=t=out:st=${Math.max(0, len - Math.min(m.fadeOutS, len / 2)).toFixed(3)}:d=${Math.min(m.fadeOutS, len / 2).toFixed(3)}`);
+    filters.push(`[1:a]${ch.join(",")}[mus]`);
+    labels.push("[mus]");
+  }
+  labels.push(...addSounds(req.sounds ?? [], args, filters, total));
+  filters.push(`[0:a]${labels.join("")}amix=inputs=${labels.length + 1}:duration=first:dropout_transition=0:normalize=0[aout]`);
   const kind = req.outKind === "wav" ? "wav" : "mp3";
   const codec = kind === "mp3" ? ["-c:a", "libmp3lame", "-b:a", "320k"] : ["-c:a", "pcm_s16le", "-ar", "48000"];
-  await runFfmpeg(["-ss", start.toFixed(3), "-t", len.toFixed(3), "-i", file, "-vn", "-af", af.join(","), ...codec, outName], RENDERS_DIR, len, onProgress);
-  return len;
+  await runFfmpeg([...args, "-filter_complex", filters.join(";"), "-map", "[aout]", "-vn", ...codec, "-t", total.toFixed(3), outName], RENDERS_DIR, total, onProgress);
+  return total;
 }
 
 export async function startMontage(req: MontageRequest): Promise<MontageJob> {
-  if (!req.clips.length && !(req.outKind && req.outKind !== "video" && req.music)) throw new Error("Aucun clip");
+  if (!req.clips.length && !(req.outKind && req.outKind !== "video" && (req.music || req.sounds?.length))) throw new Error("Aucun clip");
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   const job: MontageJob = { id, name: req.name?.trim() || `montage-${id}`, status: "running", progress: 0, output: null, url: null, error: null, createdAt: Math.floor(Date.now() / 1000), durationS: 0 };
   job.miftah = isMiftahChannel();
@@ -957,4 +1011,17 @@ export async function montageToMusic(id: string): Promise<{ file: string }> {
   const j = jobs.get(id);
   if (!j?.output || j.status !== "done" || !fs.existsSync(j.output)) throw new Error("Export introuvable");
   return saveMusic(fs.readFileSync(j.output), j.name);
+}
+
+/** Fusionne des clips (avec leurs coupes et effets) en une seule vidéo, rangée dans les Enregistrements. */
+export async function mergeClips(req: MontageRequest): Promise<{ file: string; durationS: number }> {
+  if (req.clips.length < 2) throw new Error("Il faut au moins deux clips à fusionner");
+  const clean: MontageRequest = { ...req, music: null, sounds: [], subtitles: null, texts: [], overlays: [], cover: null, fadeS: 0, outKind: "video" };
+  const { files, audios } = await prepare(clean);
+  const g = await buildGraph(clean, files, audios, true);
+  fs.mkdirSync(RENDERS_DIR, { recursive: true });
+  const outName = `fusion-${Date.now().toString(36)}.mp4`;
+  await runFfmpeg([...g.args, "-filter_complex", g.filters.join(";"), "-map", g.vOut, "-map", g.aOut, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", g.total.toFixed(3), outName], RENDERS_DIR, g.total, () => {});
+  const out = path.join(RENDERS_DIR, outName);
+  return { file: out, durationS: (await mediaDuration(out)) ?? g.total };
 }

@@ -245,3 +245,17 @@ export function recoverCaptures() {
     convertInBackground(c.id, c.durationS).catch(() => {});
   }
 }
+
+/** Range une vidéo MP4 déjà prête (ex. une fusion de clips) dans les Enregistrements de la chaîne active. */
+export async function registerCaptureFile(file: string, name: string): Promise<Capture> {
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const dest = path.join(CAPTURES_DIR, `${id}.mp4`);
+  fs.copyFileSync(file, dest);
+  fs.rmSync(file, { force: true });
+  const durationS = (await mediaDuration(dest)) ?? 0;
+  const dim = await dimensions(dest);
+  const capture: Capture = { id, name: name.trim() || id, file: `${id}.mp4`, url: `/public/captures/${id}.mp4`, durationS, ...dim, createdAt: Math.floor(Date.now() / 1000) };
+  writeMeta([capture, ...readMeta()]);
+  tagItem("capture", id);
+  return capture;
+}

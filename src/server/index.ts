@@ -28,9 +28,9 @@ import { feedCards, feedCategories, listCards, stats, toCard, type ListQuery } f
 import { discoveryMode, importUrls, log, runCollection, runState, runWatch, scheduleRefresh } from "./collector.js";
 import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
-import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
+import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, registerCaptureFile, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
 import { ensureSourceFile, lastSourceError } from "./recreate/analyze.js";
-import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
+import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, mergeClips, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -628,12 +628,17 @@ const MontageSchema = z.object({
   overlays: z.array(OverlaySchema).max(40).optional(),
   padColor: z.string().max(9).optional(),
   outKind: z.enum(["video", "mp3", "wav"]).optional(),
+  sounds: z
+    .array(z.object({ id: z.string().max(40), file: z.string().max(200), start: z.number().min(0), inS: z.number().min(0), outS: z.number().min(0), volume: z.number().min(0).max(3).optional(), fadeInS: z.number().min(0).max(20).optional(), fadeOutS: z.number().min(0).max(20).optional() }))
+    .max(100)
+    .optional(),
 });
 function parseMontage(body: unknown): MontageRequest | string {
   const parsed = MontageSchema.safeParse(body);
   if (!parsed.success) return "Montage invalide : " + parsed.error.issues.map((i) => i.path.join(".") + " " + i.message).join(", ");
   if (parsed.data.clips.some((c) => c.outS <= c.inS)) return "Un clip a une fin avant son début";
-  if (!parsed.data.clips.length && !(parsed.data.outKind && parsed.data.outKind !== "video" && parsed.data.music?.file)) return "Ajoute au moins une vidéo, ou choisis une musique avec une sortie Son MP3 ou Son WAV";
+  if (parsed.data.sounds?.some((x) => x.outS <= x.inS)) return "Un son a une fin avant son début";
+  if (!parsed.data.clips.length && !(parsed.data.outKind && parsed.data.outKind !== "video" && (parsed.data.music?.file || parsed.data.sounds?.length))) return "Ajoute au moins une vidéo, ou choisis une musique avec une sortie Son MP3 ou Son WAV";
   return parsed.data as MontageRequest;
 }
 app.post(
@@ -642,6 +647,15 @@ app.post(
     const r = parseMontage(req.body);
     if (typeof r === "string") return void res.status(400).json({ error: r });
     res.json(await startMontage(r));
+  }),
+);
+app.post(
+  "/api/montage/merge",
+  asyncRoute(async (req, res) => {
+    const r = parseMontage(req.body?.montage);
+    if (typeof r === "string") return void res.status(400).json({ error: r });
+    const m = await mergeClips(r);
+    res.json(await registerCaptureFile(m.file, String(req.body?.name ?? "fusion")));
   }),
 );
 app.post(

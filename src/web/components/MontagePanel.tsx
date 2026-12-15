@@ -38,6 +38,9 @@ type TClip = {
   smartCrop?: boolean;
 } & Omit<ClipToolsValue, "speed" | "mute">;
 
+/** Son posé sur la piste son : un fichier de Mes musiques, placé à « start » sur la timeline, coupé de inS à outS. */
+type TSound = { id: string; file: string; name: string; url: string; durationS: number; start: number; inS: number; outS: number; volume: number; fadeInS: number; fadeOutS: number };
+
 const PRESETS = [
   { label: "1080x1920 (9:16)", w: 1080, h: 1920 },
   { label: "1080x1080", w: 1080, h: 1080 },
@@ -324,8 +327,14 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const [music, setMusic] = useState<MusicTrack[]>([]);
   const [musicSel, setMusicSel] = useState("");
   // Ce que l'utilisateur a cliqué en dernier (clip, texte, logo, zone de gomme, musique) : c'est lui que Suppr supprime.
-  const [picked, setPicked] = useState<{ kind: "clip" | "text" | "overlay" | "zone" | "music"; id: string; n?: number; label: string } | null>(null);
+  const [picked, setPicked] = useState<{ kind: "clip" | "text" | "overlay" | "zone" | "music" | "sound"; id: string; n?: number; label: string } | null>(null);
   const [musicOpts, setMusicOpts] = useState({ volume: 0.2, startS: 0, fadeInS: 1, fadeOutS: 2, duck: true, lenS: 0 });
+  // Piste son : sons posés librement sur la timeline (ils peuvent déborder d'un clip sur le suivant).
+  const [sounds, setSounds] = useState<TSound[]>([]);
+  const soundsRef = useRef(sounds);
+  soundsRef.current = sounds;
+  const soundEls = useRef(new Map<string, HTMLAudioElement>());
+  const [mergeBusy, setMergeBusy] = useState(false);
   const [musicBusy, setMusicBusy] = useState(false);
   // Sous-titres
   const [cues, setCues] = useState<Cue[]>([]);
@@ -372,7 +381,9 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const td = transition.type !== "none" && clips.length > 1 ? transition.durationS : 0;
   // Son seul : pas de vidéo dans la timeline, mais une musique choisie. La timeline prend alors la longueur du morceau gardé.
   const musicDur = musicSel ? music.find((m) => m.file === musicSel)?.durationS ?? 0 : 0;
-  const audioOnly = !clips.length && !!musicSel && musicDur > 0;
+  const soundsEnd = Math.max(0, ...sounds.map((x) => x.start + (x.outS - x.inS)));
+  const hasMusic = !!musicSel && musicDur > 0;
+  const audioOnly = !clips.length && (hasMusic || sounds.length > 0);
   const musicLen = Math.max(0.1, Math.min(musicDur - musicOpts.startS, musicOpts.lenS > 0 ? musicOpts.lenS : musicDur - musicOpts.startS));
   // Passer en son seul choisit tout de suite une sortie son (une vidéo sans image n'a pas de sens).
   useEffect(() => {
@@ -380,7 +391,28 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   }, [audioOnly]);
   const audioOnlyRef = useRef(audioOnly);
   audioOnlyRef.current = audioOnly;
-  const total = audioOnly ? musicLen : Math.max(0, clips.reduce((a, c) => a + clipLen(c), 0) - td * Math.max(0, clips.length - 1));
+  const total = audioOnly ? Math.max(0.1, hasMusic ? musicLen : 0, soundsEnd) : Math.max(0, clips.reduce((a, c) => a + clipLen(c), 0) - td * Math.max(0, clips.length - 1));
+  // Valeurs lues par l'horloge de lecture (son seul) sans la relancer à chaque rendu.
+  const live2 = useRef({ total, musicLen, startS: musicOpts.startS, volume: musicOpts.volume, hasMusic });
+  live2.current = { total, musicLen, startS: musicOpts.startS, volume: musicOpts.volume, hasMusic };
+
+  /** Met chaque son de la piste son à la bonne position pour l'instant t (et le joue si on lit). */
+  const syncSounds = (t: number, play: boolean) => {
+    for (const x of soundsRef.current) {
+      const el = soundEls.current.get(x.id);
+      if (!el) continue;
+      const len = x.outS - x.inS;
+      if (t >= x.start && t < x.start + len) {
+        const target = x.inS + (t - x.start);
+        if (Math.abs(el.currentTime - target) > 0.3) el.currentTime = target;
+        el.volume = Math.min(1, x.volume);
+        if (play) {
+          if (el.paused) el.play().catch(() => {});
+        } else el.pause();
+      } else if (!el.paused) el.pause();
+    }
+  };
+  const pauseSounds = () => soundEls.current.forEach((el) => el.pause());
 
   const locate = (t: number, list = clipsRef.current) => {
     let acc = 0;
@@ -396,17 +428,23 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const seekTo = useCallback((t: number, play: boolean) => {
     if (audioOnlyRef.current) {
       const m = musicRef.current;
-      if (!m || !m.src) return;
-      const apply = () => {
-        m.currentTime = musicOpts.startS + t;
-        m.volume = Math.min(1, musicOpts.volume);
-        if (play) m.play().catch(() => {});
-        else m.pause();
-      };
-      if (m.readyState >= 1) apply();
-      else m.onloadedmetadata = apply;
+      const L = live2.current;
+      if (m && m.src && L.hasMusic) {
+        const apply = () => {
+          m.volume = Math.min(1, L.volume);
+          if (t < L.musicLen) {
+            m.currentTime = L.startS + t;
+            if (play) m.play().catch(() => {});
+            else m.pause();
+          } else m.pause();
+        };
+        if (m.readyState >= 1) apply();
+        else m.onloadedmetadata = apply;
+      }
+      syncSounds(t, play);
       return;
     }
+    syncSounds(t, play);
     const v = videoRef.current;
     const loc = locate(t);
     if (!v || !loc) return;
@@ -433,24 +471,39 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     }
   }, [musicOpts.startS, musicOpts.volume, audioOnly]);
 
-  // Son seul : la barre rouge suit la musique, et la lecture s'arrête à la fin du morceau gardé.
+  // Pendant la lecture : la piste son suit la barre rouge. En son seul (pas de vidéo), une horloge fait avancer la barre.
   useEffect(() => {
-    const m = musicRef.current;
-    if (!m || !audioOnly) return;
-    const onTime = () => {
-      if (!playing) return;
-      const t = m.currentTime - musicOpts.startS;
-      if (t >= musicLen - 0.03) {
-        m.pause();
+    if (!playing) return;
+    let last = performance.now();
+    let clock = headRef.current;
+    const id = setInterval(() => {
+      const now = performance.now();
+      const dt = (now - last) / 1000;
+      last = now;
+      if (!audioOnlyRef.current) return syncSounds(headRef.current, true);
+      const L = live2.current;
+      clock += dt;
+      if (clock >= L.total) {
+        musicRef.current?.pause();
+        pauseSounds();
         setPlaying(false);
         setHead(0);
         return;
       }
-      setHead(Math.max(0, t));
-    };
-    m.addEventListener("timeupdate", onTime);
-    return () => m.removeEventListener("timeupdate", onTime);
-  }, [audioOnly, playing, musicOpts.startS, musicLen]);
+      setHead(clock);
+      const m = musicRef.current;
+      if (m && m.src && L.hasMusic) {
+        if (clock < L.musicLen) {
+          const target = L.startS + clock;
+          if (Math.abs(m.currentTime - target) > 0.35) m.currentTime = target;
+          if (m.paused) m.play().catch(() => {});
+        } else if (!m.paused) m.pause();
+      }
+      syncSounds(clock, true);
+    }, 100);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing]);
 
   // Première vidéo posée : l'aperçu la charge tout de suite (et le cadre prend sa forme).
   const firstUid = clips.length === 1 ? clips[0].uid : "";
@@ -476,6 +529,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
         } else {
           v.pause();
           musicRef.current?.pause();
+          pauseSounds();
           setPlaying(false);
           setHead(0);
         }
@@ -492,6 +546,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     if (playing) {
       videoRef.current?.pause();
       musicRef.current?.pause();
+      pauseSounds();
       setPlaying(false);
     } else {
       setPlaying(true);
@@ -580,12 +635,14 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   };
 
   // Raccourcis : espace lecture, flèches ±0,1 s (Maj : ±1 s), S couper, I/O début/fin, Suppr.
-  const actionsRef = useRef<{ togglePlay: () => void; split: () => void; setIn: () => void; setOut: () => void; unpick: () => void; remove: () => void }>({ unpick: () => {}, togglePlay: () => {}, split: () => {}, setIn: () => {}, setOut: () => {}, remove: () => {} });
+  const actionsRef = useRef<{ togglePlay: () => void; split: () => void; setIn: () => void; setOut: () => void; unpick: () => void; remove: () => void; duplicate: () => void }>({ unpick: () => {}, togglePlay: () => {}, split: () => {}, setIn: () => {}, setOut: () => {}, remove: () => {}, duplicate: () => {} });
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
       const a = actionsRef.current;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") { e.preventDefault(); a.duplicate(); return; }
+      if (e.ctrlKey || e.metaKey) return;
       if (e.code === "Space") { e.preventDefault(); a.togglePlay(); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); goToRef.current(headRef.current - (e.shiftKey ? 1 : 0.1)); }
       else if (e.key === "ArrowRight") { e.preventDefault(); goToRef.current(headRef.current + (e.shiftKey ? 1 : 0.1)); }
@@ -621,6 +678,16 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const selStart = selected ? (() => { let acc = 0; for (const c of clips) { if (c.uid === selected.uid) return acc; acc += clipLen(c); } return 0; })() : 0;
 
   const splitAtHead = () => {
+    if (picked?.kind === "sound") {
+      const x = sounds.find((y) => y.id === picked.id);
+      if (!x) return;
+      const at = x.inS + (head - x.start);
+      if (head <= x.start + 0.05 || at >= x.outS - 0.05) return notify("Place la barre rouge à l'intérieur du son");
+      const b: TSound = { ...x, id: uid(), start: head, inS: at, fadeInS: 0 };
+      setSounds((ss) => ss.flatMap((y) => (y.id === x.id ? [{ ...y, outS: at, fadeOutS: 0 }, b] : [y])));
+      setPicked({ kind: "sound", id: b.id, label: `le son « ${b.name.slice(0, 30)} »` });
+      return;
+    }
     const loc = locate(head);
     if (!loc) return;
     const c = clips[loc.index];
@@ -657,6 +724,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     if (picked.kind === "text") setTexts((ts) => ts.filter((t) => t.id !== picked.id));
     else if (picked.kind === "overlay") setOverlays((os) => os.filter((o) => o.id !== picked.id));
     else if (picked.kind === "music") setMusicSel("");
+    else if (picked.kind === "sound") setSounds((ss) => ss.filter((x) => x.id !== picked.id));
     else if (picked.kind === "zone") {
       const c = clips.find((x) => x.uid === picked.id);
       if (c) setZones(c, zonesOf(c).filter((_, m) => m !== picked.n));
@@ -672,7 +740,51 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     const i = clips.findIndex((c) => c.uid === selected.uid);
     setClips((cs) => [...cs.slice(0, i + 1), { ...selected, uid: uid() }, ...cs.slice(i + 1)]);
   };
-  actionsRef.current = { togglePlay, split: splitAtHead, setIn: setInHere, setOut: setOutHere, remove, unpick: () => setPicked(null) };
+  /** Ctrl+D : duplique ce qui est sélectionné (morceau, son, texte, logo ou image), la copie se pose juste après. */
+  const duplicatePicked = () => {
+    if (!picked) return notify("Clique d'abord sur ce que tu veux dupliquer (un morceau, un son, un texte, un logo), puis Ctrl+D.");
+    if (picked.kind === "clip") {
+      const i = clips.findIndex((c) => c.uid === picked.id);
+      if (i < 0) return;
+      const copy = { ...clips[i], uid: uid() };
+      setClips((cs) => [...cs.slice(0, i + 1), copy, ...cs.slice(i + 1)]);
+      setSel(copy.uid);
+      setPicked({ ...picked, id: copy.uid });
+    } else if (picked.kind === "sound") {
+      const x = sounds.find((y) => y.id === picked.id);
+      if (!x) return;
+      const copy = { ...x, id: uid(), start: x.start + (x.outS - x.inS) };
+      setSounds((ss) => [...ss, copy]);
+      setPicked({ ...picked, id: copy.id });
+    } else if (picked.kind === "text") {
+      const t = texts.find((y) => y.id === picked.id);
+      if (!t) return;
+      const len = t.end - t.start;
+      const copy = { ...t, id: uid(), start: t.end, end: t.end + len, full: false };
+      setTexts((ts) => [...ts, copy]);
+      setPicked({ ...picked, id: copy.id });
+    } else if (picked.kind === "overlay") {
+      const o = overlays.find((y) => y.id === picked.id);
+      if (!o) return;
+      const len = o.end - o.start;
+      const copy = { ...o, id: uid(), start: o.end, end: o.end + len, full: false };
+      setOverlays((os) => [...os, copy]);
+      setPicked({ ...picked, id: copy.id });
+    } else return notify("Cet élément ne se duplique pas (musique de fond, zone de gomme).");
+    notify(`Dupliqué : ${picked.label}. La copie est juste après.`);
+  };
+  /** Ajoute un son de Mes musiques sur la piste son, à l'instant donné (par défaut : la barre rouge). */
+  const addSound = (file: string, at?: number) => {
+    const m = music.find((x) => x.file === file);
+    if (!m) return;
+    const d = m.durationS ?? 10;
+    const x: TSound = { id: uid(), file, name: m.name, url: m.url, durationS: d, start: Math.max(0, at ?? headRef.current), inS: 0, outS: d, volume: 1, fadeInS: 0, fadeOutS: 0 };
+    setSounds((ss) => [...ss, x]);
+    setTool("music");
+    setPicked({ kind: "sound", id: x.id, label: `le son « ${m.name.slice(0, 30)} »` });
+  };
+  const updateSound = (id: string, patch: Partial<TSound>) => setSounds((ss) => ss.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  actionsRef.current = { togglePlay, split: splitAtHead, setIn: setInHere, setOut: setOutHere, remove, duplicate: duplicatePicked, unpick: () => setPicked(null) };
 
   const toggleEffect = (e: ClipEffect) => {
     if (!selected) return;
@@ -681,12 +793,13 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   };
 
   // ---- Annuler / rétablir et sauvegarde automatique ----------------------------
-  const snapshot = () => JSON.stringify({ clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor });
+  const snapshot = () => JSON.stringify({ clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor, sounds });
   const restore = (json: string) => {
     restoringRef.current = true;
     try {
       const st = JSON.parse(json) as { clips: TClip[]; cues: Cue[]; texts: TextItem[]; style: SubtitleStyle; out: { w: number; h: number }; fit: "cover" | "contain"; transition: { type: string; durationS: number }; fade: number; musicSel: string; musicOpts: typeof musicOpts; name: string; cover: typeof cover; overlays?: Overlay[]; padColor?: string };
       setOverlays(st.overlays ?? []);
+      setSounds((st as { sounds?: TSound[] }).sounds ?? []);
       setPadColor(st.padColor ?? "#000000");
       setClips(st.clips ?? []);
       setCues(st.cues ?? []);
@@ -723,7 +836,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     }, 500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor]);
+  }, [clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor, sounds]);
   const undo = () => {
     const h = historyRef.current;
     // Un changement fait il y a moins d'une demi-seconde n'est pas encore dans l'historique : on l'y met d'abord,
@@ -895,6 +1008,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     overlays,
     padColor,
     outKind,
+    sounds: sounds.map((x) => ({ id: x.id, file: x.file, start: x.start, inS: x.inS, outS: x.outS, volume: x.volume, fadeInS: x.fadeInS, fadeOutS: x.fadeOutS })),
   });
 
   const exportNow = async () => {
@@ -998,6 +1112,56 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       notify((e as Error).message);
     } finally {
       setMusicBusy(false);
+    }
+  };
+
+  /** Détacher le son : le son du morceau devient un son libre sur la piste son (il peut déborder sur le clip suivant), le morceau devient muet. */
+  const detachAudio = async (c: TClip) => {
+    setMusicBusy(true);
+    try {
+      let at = 0;
+      for (const x of clips) {
+        if (x.uid === c.uid) break;
+        at += clipLen(x);
+      }
+      const r = await api.extractMusic(c.source, `son de ${c.name.slice(0, 40)}`, c.inS, c.outS);
+      const list = await api.music();
+      setMusic(list);
+      const m = list.find((x) => x.file === r.file);
+      const d = m?.durationS ?? c.outS - c.inS;
+      const x: TSound = { id: uid(), file: r.file, name: m?.name ?? r.file, url: m?.url ?? "", durationS: d, start: at, inS: 0, outS: d, volume: c.volume, fadeInS: 0, fadeOutS: 0 };
+      setSounds((ss) => [...ss, x]);
+      update(c.uid, { mute: true });
+      setPicked({ kind: "sound", id: x.id, label: `le son « ${x.name.slice(0, 30)} »` });
+      notify(c.speed !== 1 ? "Son détaché (à vitesse normale : le morceau est accéléré ou ralenti, le son non). Glisse-le où tu veux sur la piste son." : "Son détaché : il est sur la piste son, sous les clips. Glisse-le ou étire-le, il peut déborder sur le clip suivant.");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setMusicBusy(false);
+    }
+  };
+  /** Fusionner : le morceau sélectionné et le suivant deviennent une seule vidéo (rangée dans Enregistrements). */
+  const mergeWithNext = async () => {
+    const id = picked?.kind === "clip" ? picked.id : sel;
+    const i = clips.findIndex((c) => c.uid === id);
+    if (i < 0) return notify("Clique d'abord sur le premier des deux morceaux à fusionner.");
+    if (i + 1 >= clips.length) return notify("Il n'y a pas de morceau après celui-ci.");
+    setMergeBusy(true);
+    try {
+      const full = request();
+      const a = clips[i];
+      const b = clips[i + 1];
+      const nm = `fusion ${a.name.slice(0, 25)} + ${b.name.slice(0, 25)}`;
+      const cap = await api.mergeClips({ ...full, clips: full.clips.slice(i, i + 2), transition: null, outKind: "video" }, nm);
+      const c: TClip = { uid: uid(), source: { kind: "capture", id: cap.id }, name: cap.name, url: cap.url, durationS: cap.durationS, inS: 0, outS: cap.durationS, mute: false, volume: 1, speed: 1, effects: [] };
+      setClips((cs) => [...cs.slice(0, i), c, ...cs.slice(i + 2)]);
+      setSel(c.uid);
+      setPicked({ kind: "clip", id: c.uid, label: `le morceau « ${c.name.slice(0, 30)} »` });
+      notify("Fusionnés en une seule vidéo (aussi rangée dans Enregistrements). Ctrl+Z pour revenir aux deux morceaux.");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setMergeBusy(false);
     }
   };
 
@@ -1203,7 +1367,37 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
         }),
       );
     });
-    if (audioOnly)
+    for (const x of sounds) {
+      const s0 = x.start;
+      const len0 = x.outS - x.inS;
+      const e0 = s0 + len0;
+      const in0 = x.inS;
+      const out0 = x.outS;
+      out.push({
+        key: `s${x.id}`,
+        label: `🔊 ${x.name}`,
+        color: "bg-emerald-400",
+        start: s0,
+        end: e0,
+        // Son seul : la piste peut s'allonger. Avec des vidéos : jusqu'à la fin du montage.
+        max: audioOnly ? e0 + (x.durationS - out0) + 600 : undefined,
+        active: picked?.kind === "sound" && picked.id === x.id,
+        set: (a, b) =>
+          updateSound(
+            x.id,
+            a === s0
+              ? { outS: Math.max(in0 + 0.1, Math.min(x.durationS, in0 + (b - a))) } // bord droit : la fin du son
+              : b === e0
+                ? (() => {
+                    const ni = Math.max(0, Math.min(out0 - 0.1, in0 + (a - s0))); // bord gauche : le début du son
+                    return { inS: ni, start: Math.max(0, s0 + (ni - in0)) };
+                  })()
+                : { start: a }, // glisser : déplacer
+          ),
+        pick: () => { setTool("music"); setPicked({ kind: "sound", id: x.id, label: `le son « ${x.name.slice(0, 30)} »` }); },
+      });
+    }
+    if (audioOnly && hasMusic)
       out.push({
         key: "music",
         label: `🎵 ${musicSel.replace(/\.[^.]+$/, "")} (${fmtS(musicOpts.startS)} → ${fmtS(musicOpts.startS + musicLen)})`,
@@ -1216,7 +1410,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
         set: (a, b) => setMusicOpts((o) => ({ ...o, startS: Math.round((o.startS + a) * 100) / 100, lenS: Math.round((b - a) * 100) / 100 })),
         pick: () => { setTool("music"); setPicked({ kind: "music", id: "music", label: "la musique" }); },
       });
-    else if (musicSel && total > 0) out.push({ key: "music", label: `🎵 ${musicSel.replace(/\.[^.]+$/, "")}`, color: "bg-fuchsia-400", start: 0, end: total, fixed: true, active: picked?.kind === "music", set: () => {}, pick: () => { setTool("music"); setPicked({ kind: "music", id: "music", label: "la musique" }); } });
+    else if (musicSel && total > 0 && clips.length) out.push({ key: "music", label: `🎵 ${musicSel.replace(/\.[^.]+$/, "")}`, color: "bg-fuchsia-400", start: 0, end: total, fixed: true, active: picked?.kind === "music", set: () => {}, pick: () => { setTool("music"); setPicked({ kind: "music", id: "music", label: "la musique" }); } });
     return out;
   })();
   const stickerUrl = (file?: string) => `/public/stickers/${encodeURIComponent(file ?? "")}`;
@@ -1359,13 +1553,14 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
             </label>
             <ul className="scrollbar-thin max-h-[520px] space-y-1 overflow-y-auto text-sm">
               {music.map((m) => (
-                <li key={m.file} draggable onDragStart={(e) => { e.dataTransfer.setData("application/rehook-music", m.file); e.dataTransfer.effectAllowed = "copy"; }} onDoubleClick={() => { setMusicSel(m.file); setTool("music"); }} title="Glisse vers la timeline, double-clic ou « Utiliser » : la musique va dans la partie son" className={`flex cursor-grab items-center gap-2 rounded-lg border p-1.5 ${musicSel === m.file ? "border-green-500" : "border-zinc-800"}`}>
-                  <div className="min-w-0 flex-1">
+                <li key={m.file} draggable onDragStart={(e) => { e.dataTransfer.setData("application/rehook-music", m.file); e.dataTransfer.effectAllowed = "copy"; }} onDoubleClick={() => addSound(m.file)} title="Glisse vers la timeline ou double-clic : le son se pose sur la piste son. « Fond » : musique sous tout le montage." className={`flex cursor-grab flex-wrap items-center gap-2 rounded-lg border p-1.5 ${musicSel === m.file ? "border-green-500" : "border-zinc-800"}`}>
+                  <div className="min-w-0 basis-full">
                     <div className="truncate" title={m.name}>{m.name}</div>
                     <div className="text-xs text-zinc-500">{m.durationS ? fmtDuration(m.durationS) : ""}</div>
                   </div>
                   <audio src={m.url} controls className="h-7 w-28" preload="none" />
-                  <button onClick={() => { setMusicSel(m.file); setTool("music"); }} className="rounded-lg bg-green-500 px-2 py-1 text-xs font-semibold text-black hover:bg-green-400">Utiliser</button>
+                  <button onClick={() => { setMusicSel(m.file); setTool("music"); }} title="Musique de fond, sous tout le montage" className="rounded-lg bg-green-500 px-2 py-1 text-xs font-semibold text-black hover:bg-green-400">Fond</button>
+                  <button onClick={() => addSound(m.file)} title="Pose ce son sur la piste son, à la barre rouge (il se déplace et s'étire librement)" className="rounded-lg border border-emerald-500 px-2 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-950">+ Son</button>
                   <button onClick={() => confirm(`Supprimer « ${m.name} » ?`) && api.deleteMusic(m.file).then(loadMusic)} className="text-xs text-red-300 hover:underline">✕</button>
                 </li>
               ))}
@@ -1523,6 +1718,9 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
             ) : null}
             {live.flash ? <div className="pointer-events-none absolute inset-0 rounded-xl bg-white" style={{ opacity: live.flash }} /> : null}
             <audio ref={musicRef} src={musicSel ? music.find((m) => m.file === musicSel)?.url : undefined} loop />
+            {sounds.map((x) => (
+              <audio key={x.id} ref={(el) => { if (el) soundEls.current.set(x.id, el); else soundEls.current.delete(x.id); }} src={x.url} preload="auto" />
+            ))}
             {activeCue ? (
               <div
                 className="pointer-events-none absolute left-2 right-2 flex flex-wrap justify-center gap-x-1 text-center font-bold uppercase leading-tight"
@@ -1643,6 +1841,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                     <div className="flex flex-wrap gap-1">
                       <button onClick={() => update(selected.uid, { mute: !selected.mute })} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">{selected.mute ? "🔇 Son coupé" : "🔊 Son du clip"}</button>
                       <button onClick={() => extractAudio(selected)} disabled={musicBusy} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">🎵 Extraire le son vers la musique</button>
+                      <button onClick={() => detachAudio(selected)} disabled={musicBusy} title="Le son passe sur la piste son, libre : il peut déborder sur le clip suivant" className="rounded-lg border border-emerald-600 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-950">🔊 Détacher le son sur la piste son</button>
+                      <button onClick={() => { setPicked({ kind: "clip", id: selected.uid, label: `le morceau « ${selected.name.slice(0, 30)} »` }); setTimeout(mergeWithNext, 0); }} disabled={mergeBusy || clips.findIndex((c) => c.uid === selected.uid) >= clips.length - 1} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800 disabled:opacity-40">{mergeBusy ? "Fusion…" : "🔗 Fusionner avec le suivant"}</button>
                       <button onClick={cutSilences} disabled={silBusy} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">{silBusy ? "Analyse…" : "✂️ Couper les silences"}</button>
                       <button onClick={() => update(selected.uid, { smartCrop: !selected.smartCrop })} className={`rounded-lg border px-2 py-1 text-xs ${selected.smartCrop ? "border-green-500 text-green-300" : "border-zinc-700 hover:bg-zinc-800"}`} title="Recadrage vertical centré sur les personnes détectées (à l'export)">🙂 Recadrer sur les personnes</button>
                       <button onClick={() => move(-1)} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">◀ Avant</button>
@@ -1740,6 +1940,29 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
 
               {tool === "music" ? (
                 <div className="space-y-3">
+                  {(() => {
+                    const x = picked?.kind === "sound" ? sounds.find((y) => y.id === picked.id) : null;
+                    if (!x) return sounds.length ? <p className="text-xs text-zinc-400">Piste son : {sounds.length} son(s). Clique une barre verte 🔊 de la timeline pour la régler.</p> : <p className="text-xs text-zinc-400">Piste son : chutier 🎵 Musiques, « + Son » (ou glisse le son sur la timeline). Les sons se placent où tu veux et peuvent déborder d'un clip sur le suivant.</p>;
+                    const len = x.outS - x.inS;
+                    return (
+                      <div className="rounded-lg border border-emerald-700 p-2">
+                        <div className="mb-1 flex items-center gap-2 text-sm font-medium">🔊 {x.name}<span className="ml-auto text-xs text-zinc-400">{fmtS(x.start)} → {fmtS(x.start + len)}</span></div>
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <Field label="Place sur la timeline (s)"><input type="number" step="0.1" min={0} value={Math.round(x.start * 100) / 100} onChange={(e) => updateSound(x.id, { start: Math.max(0, Number(e.target.value)) })} className={inputCls} /></Field>
+                          <Field label="Début dans le son (s)"><input type="number" step="0.1" min={0} value={Math.round(x.inS * 100) / 100} onChange={(e) => updateSound(x.id, { inS: Math.max(0, Math.min(x.outS - 0.1, Number(e.target.value))) })} className={inputCls} /></Field>
+                          <Field label="Fin dans le son (s)"><input type="number" step="0.1" min={0} value={Math.round(x.outS * 100) / 100} onChange={(e) => updateSound(x.id, { outS: Math.min(x.durationS, Math.max(x.inS + 0.1, Number(e.target.value))) })} className={inputCls} /></Field>
+                          <Field label={`Volume ${Math.round(x.volume * 100)} %`}><input type="range" min={0} max={2} step={0.05} value={x.volume} onChange={(e) => updateSound(x.id, { volume: Number(e.target.value) })} className="w-full accent-green-500" /></Field>
+                          <Field label="Fondu entrée (s)"><input type="number" step="0.5" min={0} value={x.fadeInS} onChange={(e) => updateSound(x.id, { fadeInS: Math.max(0, Number(e.target.value)) })} className={inputCls} /></Field>
+                          <Field label="Fondu sortie (s)"><input type="number" step="0.5" min={0} value={x.fadeOutS} onChange={(e) => updateSound(x.id, { fadeOutS: Math.max(0, Number(e.target.value)) })} className={inputCls} /></Field>
+                          <button onClick={() => updateSound(x.id, { start: Math.round(head * 100) / 100 })} className="mt-5 rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">Placer à la barre rouge</button>
+                          <div className="mt-5 flex gap-1">
+                            <button onClick={duplicatePicked} className="flex-1 rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">⧉ Dupliquer</button>
+                            <button onClick={remove} className="flex-1 rounded-lg border border-red-900 px-2 py-1 text-xs text-red-300 hover:bg-red-950">Supprimer</button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <Field label="Piste musicale">
                     <select value={musicSel} onChange={(e) => setMusicSel(e.target.value)} className={inputCls}>
                       <option value="">Aucune</option>
@@ -2053,7 +2276,17 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
           <button onClick={() => goTo(head + 0.1)} className="rounded-lg border border-zinc-700 px-2 py-1.5 hover:bg-zinc-800">+0,1</button>
           <button onClick={() => goTo(head + 1)} className="rounded-lg border border-zinc-700 px-2 py-1.5 hover:bg-zinc-800">+1 s</button>
           <label className="flex items-center gap-1 text-xs text-zinc-400"><input type="checkbox" checked={showThumbs} onChange={(e) => setShowThumbs(e.target.checked)} className="accent-green-500" /> Miniatures et onde</label>
-          {picked ? <span className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-200">Sélection : {picked.label} · <b>Suppr</b> pour supprimer · Échap pour lâcher</span> : null}
+          {picked ? (
+            <span className="flex flex-wrap items-center gap-1 rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-200">
+              Sélection : {picked.label}
+              {picked.kind !== "zone" && picked.kind !== "music" ? <button onClick={duplicatePicked} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700" title="Ctrl+D">⧉ Dupliquer</button> : null}
+              {picked.kind === "sound" ? <button onClick={splitAtHead} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700" title="S">✂ Couper ici</button> : null}
+              {picked.kind === "clip" && clips.findIndex((c) => c.uid === picked.id) < clips.length - 1 ? <button onClick={mergeWithNext} disabled={mergeBusy} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700 disabled:opacity-50">{mergeBusy ? "Fusion…" : "🔗 Fusionner avec le suivant"}</button> : null}
+              {picked.kind === "clip" ? <button onClick={() => { const c = clips.find((x) => x.uid === picked.id); if (c) detachAudio(c); }} disabled={musicBusy} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700 disabled:opacity-50">🔊 Détacher le son</button> : null}
+              <button onClick={remove} className="rounded border border-red-900 px-1.5 text-red-300 hover:bg-red-950" title="Suppr">Supprimer</button>
+              <span className="text-zinc-500">Échap pour lâcher</span>
+            </span>
+          ) : null}
           <span className="ml-auto text-xs text-zinc-500">Glisse sur la barre, tire les bords d'un clip. Sous les clips : chaque ajout a sa barre, à glisser ou à étirer. Clavier : espace, ← →, S, I, O, Suppr, Ctrl+Z / Ctrl+Y.</span>
         </div>
         <div
@@ -2063,9 +2296,8 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
             const mf = e.dataTransfer.getData("application/rehook-music");
             if (mf) {
               e.preventDefault();
-              setMusicSel(mf);
-              setTool("music");
-              notify("Musique placée dans la partie son de la timeline.");
+              addSound(mf, total > 0 ? xToTime(e.clientX) : 0);
+              notify("Son posé sur la piste son, là où tu l'as lâché.");
               return;
             }
             const raw = e.dataTransfer.getData("application/rehook-clip");
@@ -2080,7 +2312,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
           onPointerUp={onTrackUp}
           onPointerCancel={onTrackUp}
         >
-          {!clips.length ? <div className="grid h-full place-items-center px-2 text-center text-xs text-zinc-500">{audioOnly ? "🎬 Partie vidéo vide : son seul. La musique est dans la partie son, juste en dessous. Tire ses bords pour couper le début ou la fin, puis Export en Son MP3 ou WAV." : musicSel ? "Glisse ici des vidéos du chutier. Ta musique se placera dessous, dans la partie son." : "Glisse ici des vidéos du chutier (ou double-clic dessus, ou « + Ajouter »). Pour un son seul : choisis une musique dans l'onglet Musique."}</div> : null}
+          {!clips.length ? <div className="grid h-full place-items-center px-2 text-center text-xs text-zinc-500">{audioOnly ? "🎬 Partie vidéo vide : son seul. Les sons sont sur la piste son, en dessous : glisse-les, tire leurs bords, Ctrl+D pour dupliquer, puis Export en Son MP3 ou WAV." : musicSel ? "Glisse ici des vidéos du chutier. Ta musique se placera dessous, dans la partie son." : "Glisse ici des vidéos du chutier (ou double-clic dessus, ou « + Ajouter »). Pour un son : chutier 🎵 Musiques, « + Son » ou glisse-le ici."}</div> : null}
           <div className="flex h-14">
             {clips.map((c, i) => (
               <div
