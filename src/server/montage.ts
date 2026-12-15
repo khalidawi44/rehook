@@ -173,7 +173,7 @@ export type Clip = {
 };
 /** Calque posé sur toute la vidéo : image (sticker, logo) ou vidéo incrustée (PiP). Positions et taille en fraction de l'image. */
 export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded"; /** Hauteur libre (fraction de la hauteur de l'image) : sans elle, les proportions d'origine sont gardées. */ h?: number; flipH?: boolean; flipV?: boolean; /** Fond de couleur derrière l'élément, avec une marge (fraction de sa largeur). */ bg?: { color: string; pad: number } | null; /** Contour de couleur (épaisseur en fraction de la largeur). */ border?: { color: string; size: number } | null; /** Rend transparente une couleur de l'image (fond uni). */ removeBg?: { color: string; tol: number } | null; };
-export type MusicOptions = { file: string; volume?: number; startS?: number; fadeInS?: number; fadeOutS?: number; duck?: boolean };
+export type MusicOptions = { file: string; volume?: number; startS?: number; fadeInS?: number; fadeOutS?: number; duck?: boolean; /** Son seul sans clip : durée gardée (0 ou absent = jusqu'à la fin du morceau). */ lenS?: number };
 export type MontageRequest = {
   name?: string;
   clips: Clip[];
@@ -766,8 +766,25 @@ export async function transcribeMontage(req: MontageRequest, language: string | 
   }
 }
 
+/** Son seul, sans aucun clip : le morceau choisi, coupé (départ, durée), au volume et avec ses fondus. */
+async function renderMusicOnly(req: MontageRequest, outName: string, onProgress: (p: number) => void): Promise<number> {
+  const m = req.music;
+  const file = m?.file ? path.join(MUSIC_DIR, path.basename(m.file)) : "";
+  if (!m || !fs.existsSync(file)) throw new Error("Choisis une musique (onglet Musique) pour exporter un son sans vidéo");
+  const dur = (await mediaDuration(file)) ?? 0;
+  const start = Math.max(0, Math.min(m.startS ?? 0, Math.max(0, dur - 0.1)));
+  const len = Math.max(0.1, Math.min(dur - start, m.lenS && m.lenS > 0 ? m.lenS : dur - start));
+  const af = [`volume=${(m.volume ?? 1).toFixed(3)}`];
+  if (m.fadeInS) af.push(`afade=t=in:st=0:d=${Math.min(m.fadeInS, len / 2).toFixed(3)}`);
+  if (m.fadeOutS) af.push(`afade=t=out:st=${Math.max(0, len - Math.min(m.fadeOutS, len / 2)).toFixed(3)}:d=${Math.min(m.fadeOutS, len / 2).toFixed(3)}`);
+  const kind = req.outKind === "wav" ? "wav" : "mp3";
+  const codec = kind === "mp3" ? ["-c:a", "libmp3lame", "-b:a", "320k"] : ["-c:a", "pcm_s16le", "-ar", "48000"];
+  await runFfmpeg(["-ss", start.toFixed(3), "-t", len.toFixed(3), "-i", file, "-vn", "-af", af.join(","), ...codec, outName], RENDERS_DIR, len, onProgress);
+  return len;
+}
+
 export async function startMontage(req: MontageRequest): Promise<MontageJob> {
-  if (!req.clips.length) throw new Error("Aucun clip");
+  if (!req.clips.length && !(req.outKind && req.outKind !== "video" && req.music)) throw new Error("Aucun clip");
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   const job: MontageJob = { id, name: req.name?.trim() || `montage-${id}`, status: "running", progress: 0, output: null, url: null, error: null, createdAt: Math.floor(Date.now() / 1000), durationS: 0 };
   jobs.set(id, job);
@@ -778,11 +795,21 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
   if (kind !== "video") {
     // Son seul : la bande son du montage (clips, voix, musique, fondus) sans image, ni sous-titres, ni couverture.
     (async () => {
+      fs.mkdirSync(RENDERS_DIR, { recursive: true });
+      const outName = `montage-${id}.${kind}`;
+      if (!req.clips.length) {
+        job.durationS = await renderMusicOnly(req, outName, (p) => (job.progress = p));
+        const out = path.join(RENDERS_DIR, outName);
+        job.durationS = (await mediaDuration(out)) ?? job.durationS;
+        job.output = out;
+        job.url = `/renders/${outName}`;
+        job.progress = 1;
+        job.status = "done";
+        return;
+      }
       const { files, audios } = await prepare(req, (l) => console.log("[rehook] montage :", l));
       const g = await buildGraph(req, files, audios, false);
       job.durationS = g.total;
-      fs.mkdirSync(RENDERS_DIR, { recursive: true });
-      const outName = `montage-${id}.${kind}`;
       const codec = kind === "mp3" ? ["-c:a", "libmp3lame", "-b:a", "320k"] : ["-c:a", "pcm_s16le", "-ar", "48000"];
       await runFfmpeg([...g.args, "-filter_complex", g.filters.join(";"), "-map", g.aOut, "-vn", ...codec, "-t", g.total.toFixed(3), outName], RENDERS_DIR, g.total, (p) => (job.progress = p));
       const out = path.join(RENDERS_DIR, outName);

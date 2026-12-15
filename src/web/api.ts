@@ -137,7 +137,7 @@ export type SubtitleStyle = {
 };
 export type TextItem = { id: string; text: string; start: number; end: number; x: number; y: number; size: number; color: string; font: string; animation: "none" | "pop" | "fade"; outlineColor?: string; outlineSize?: number; bg?: { color: string; opacity: number } | null; shadow?: boolean; rotate?: number; italic?: boolean; upper?: boolean; full?: boolean };
 export type MusicTrack = { cover?: string | null; file: string; name: string; durationS: number | null; url: string; bpm: number | null };
-export type MusicOptions = { file: string; volume?: number; startS?: number; fadeInS?: number; fadeOutS?: number; duck?: boolean };
+export type MusicOptions = { file: string; volume?: number; startS?: number; fadeInS?: number; fadeOutS?: number; duck?: boolean; lenS?: number };
 export type MontageRequest = {
   name?: string;
   clips: Clip[];

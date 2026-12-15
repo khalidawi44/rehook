@@ -610,13 +610,13 @@ const TextSchema = z.object({
 });
 const MontageSchema = z.object({
   name: z.string().max(80).optional(),
-  clips: z.array(ClipSchema).min(1).max(80),
+  clips: z.array(ClipSchema).max(80),
   width: z.number().min(16).max(4096),
   height: z.number().min(16).max(4096),
   fit: z.enum(["cover", "contain"]).default("cover"),
   fps: z.number().min(10).max(60).optional(),
   music: z
-    .object({ file: z.string(), volume: z.number().min(0).max(2).optional(), startS: z.number().min(0).optional(), fadeInS: z.number().min(0).max(10).optional(), fadeOutS: z.number().min(0).max(10).optional(), duck: z.boolean().optional() })
+    .object({ file: z.string(), volume: z.number().min(0).max(2).optional(), startS: z.number().min(0).optional(), fadeInS: z.number().min(0).max(10).optional(), fadeOutS: z.number().min(0).max(10).optional(), duck: z.boolean().optional(), lenS: z.number().min(0).optional() })
     .nullable()
     .optional(),
   fadeS: z.number().min(0).max(5).optional(),
@@ -632,6 +632,7 @@ function parseMontage(body: unknown): MontageRequest | string {
   const parsed = MontageSchema.safeParse(body);
   if (!parsed.success) return "Montage invalide : " + parsed.error.issues.map((i) => i.path.join(".") + " " + i.message).join(", ");
   if (parsed.data.clips.some((c) => c.outS <= c.inS)) return "Un clip a une fin avant son début";
+  if (!parsed.data.clips.length && !(parsed.data.outKind && parsed.data.outKind !== "video" && parsed.data.music?.file)) return "Ajoute au moins une vidéo, ou choisis une musique avec une sortie Son MP3 ou Son WAV";
   return parsed.data as MontageRequest;
 }
 app.post(
