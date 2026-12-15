@@ -335,6 +335,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   soundsRef.current = sounds;
   const soundEls = useRef(new Map<string, HTMLAudioElement>());
   const [mergeBusy, setMergeBusy] = useState(false);
+  const [mergePct, setMergePct] = useState(0);
   const [musicBusy, setMusicBusy] = useState(false);
   // Sous-titres
   const [cues, setCues] = useState<Cue[]>([]);
@@ -1034,7 +1035,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const joinNext = () => {
     const i = clips.findIndex((c) => c.uid === sel);
     if (i < 0) return notify("Clique d'abord un morceau.");
-    if (!canJoin(clips[i], clips[i + 1])) return notify("Ce morceau ne se recolle pas avec le suivant : ils ne viennent pas de la même vidéo, ou il manque un bout entre les deux.");
+    if (!canJoin(clips[i], clips[i + 1])) return notify("« Recoller » sert seulement à annuler une coupe dans la même vidéo. Pour assembler deux vidéos différentes en une seule : « 🔗 Fusionner avec le suivant ».");
     setClips((cs) => [...cs.slice(0, i), joinPair(cs[i], cs[i + 1]), ...cs.slice(i + 2)]);
     notify("Morceaux recollés. Ctrl+Z pour annuler.");
   };
@@ -1045,7 +1046,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       if (last && canJoin(last, c)) outList[outList.length - 1] = joinPair(last, c);
       else outList.push(c);
     }
-    if (outList.length === clips.length) return notify("Rien à recoller : aucun morceau ne suit directement le précédent dans la même vidéo.");
+    if (outList.length === clips.length) return notify("Rien à recoller : aucune coupe à annuler. Pour assembler deux vidéos différentes en une seule : clique la première, puis « 🔗 Fusionner avec le suivant ».");
     const n = clips.length - outList.length;
     setClips(outList);
     setSel(outList[0]?.uid ?? null);
@@ -1152,9 +1153,22 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       const a = clips[i];
       const b = clips[i + 1];
       const nm = `fusion ${a.name.slice(0, 25)} + ${b.name.slice(0, 25)}`;
-      const cap = await api.mergeClips({ ...full, clips: full.clips.slice(i, i + 2), transition: null, outKind: "video" }, nm);
+      setMergePct(0);
+      notify(`Fusion lancée (${fmtDuration(clipLen(a) + clipLen(b))} de vidéo). Le pourcentage s'affiche sur le bouton, tu peux continuer à travailler.`);
+      const job = await api.startMerge({ ...full, clips: full.clips.slice(i, i + 2), transition: null, outKind: "video" }, nm);
+      let st = await api.mergeStatus(job.id);
+      while (st.status === "running") {
+        setMergePct(st.progress);
+        await new Promise((r) => setTimeout(r, 1500));
+        st = await api.mergeStatus(job.id);
+      }
+      if (st.status === "error" || !st.capture) throw new Error("Fusion impossible : " + (st.error ?? "erreur"));
+      const cap = st.capture;
       const c: TClip = { uid: uid(), source: { kind: "capture", id: cap.id }, name: cap.name, url: cap.url, durationS: cap.durationS, inS: 0, outS: cap.durationS, mute: false, volume: 1, speed: 1, effects: [] };
-      setClips((cs) => [...cs.slice(0, i), c, ...cs.slice(i + 2)]);
+      setClips((cs) => {
+        const k = cs.findIndex((x) => x.uid === a.uid);
+        return k >= 0 && cs[k + 1]?.uid === b.uid ? [...cs.slice(0, k), c, ...cs.slice(k + 2)] : [...cs, c];
+      });
       setSel(c.uid);
       setPicked({ kind: "clip", id: c.uid, label: `le morceau « ${c.name.slice(0, 30)} »` });
       notify("Fusionnés en une seule vidéo (aussi rangée dans Enregistrements). Ctrl+Z pour revenir aux deux morceaux.");
@@ -1842,7 +1856,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                       <button onClick={() => update(selected.uid, { mute: !selected.mute })} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">{selected.mute ? "🔇 Son coupé" : "🔊 Son du clip"}</button>
                       <button onClick={() => extractAudio(selected)} disabled={musicBusy} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">🎵 Extraire le son vers la musique</button>
                       <button onClick={() => detachAudio(selected)} disabled={musicBusy} title="Le son passe sur la piste son, libre : il peut déborder sur le clip suivant" className="rounded-lg border border-emerald-600 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-950">🔊 Détacher le son sur la piste son</button>
-                      <button onClick={() => { setPicked({ kind: "clip", id: selected.uid, label: `le morceau « ${selected.name.slice(0, 30)} »` }); setTimeout(mergeWithNext, 0); }} disabled={mergeBusy || clips.findIndex((c) => c.uid === selected.uid) >= clips.length - 1} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800 disabled:opacity-40">{mergeBusy ? "Fusion…" : "🔗 Fusionner avec le suivant"}</button>
+                      <button onClick={() => { setPicked({ kind: "clip", id: selected.uid, label: `le morceau « ${selected.name.slice(0, 30)} »` }); setTimeout(mergeWithNext, 0); }} disabled={mergeBusy || clips.findIndex((c) => c.uid === selected.uid) >= clips.length - 1} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800 disabled:opacity-40">{mergeBusy ? `Fusion ${Math.round(mergePct * 100)} %` : "🔗 Fusionner avec le suivant"}</button>
                       <button onClick={cutSilences} disabled={silBusy} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">{silBusy ? "Analyse…" : "✂️ Couper les silences"}</button>
                       <button onClick={() => update(selected.uid, { smartCrop: !selected.smartCrop })} className={`rounded-lg border px-2 py-1 text-xs ${selected.smartCrop ? "border-green-500 text-green-300" : "border-zinc-700 hover:bg-zinc-800"}`} title="Recadrage vertical centré sur les personnes détectées (à l'export)">🙂 Recadrer sur les personnes</button>
                       <button onClick={() => move(-1)} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">◀ Avant</button>
@@ -2281,7 +2295,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
               Sélection : {picked.label}
               {picked.kind !== "zone" && picked.kind !== "music" ? <button onClick={duplicatePicked} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700" title="Ctrl+D">⧉ Dupliquer</button> : null}
               {picked.kind === "sound" ? <button onClick={splitAtHead} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700" title="S">✂ Couper ici</button> : null}
-              {picked.kind === "clip" && clips.findIndex((c) => c.uid === picked.id) < clips.length - 1 ? <button onClick={mergeWithNext} disabled={mergeBusy} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700 disabled:opacity-50">{mergeBusy ? "Fusion…" : "🔗 Fusionner avec le suivant"}</button> : null}
+              {picked.kind === "clip" && clips.findIndex((c) => c.uid === picked.id) < clips.length - 1 ? <button onClick={mergeWithNext} disabled={mergeBusy} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700 disabled:opacity-50">{mergeBusy ? `Fusion ${Math.round(mergePct * 100)} %` : "🔗 Fusionner avec le suivant"}</button> : null}
               {picked.kind === "clip" ? <button onClick={() => { const c = clips.find((x) => x.uid === picked.id); if (c) detachAudio(c); }} disabled={musicBusy} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700 disabled:opacity-50">🔊 Détacher le son</button> : null}
               <button onClick={remove} className="rounded border border-red-900 px-1.5 text-red-300 hover:bg-red-950" title="Suppr">Supprimer</button>
               <span className="text-zinc-500">Échap pour lâcher</span>

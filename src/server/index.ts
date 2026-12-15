@@ -30,7 +30,7 @@ import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, registerCaptureFile, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
 import { ensureSourceFile, lastSourceError } from "./recreate/analyze.js";
-import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, mergeClips, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
+import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, startMerge, getMergeJob, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -649,15 +649,25 @@ app.post(
     res.json(await startMontage(r));
   }),
 );
+const mergeCaptures = new Map<string, unknown>();
 app.post(
   "/api/montage/merge",
   asyncRoute(async (req, res) => {
     const r = parseMontage(req.body?.montage);
     if (typeof r === "string") return void res.status(400).json({ error: r });
-    const m = await mergeClips(r);
-    res.json(await registerCaptureFile(m.file, String(req.body?.name ?? "fusion")));
+    const name = String(req.body?.name ?? "fusion");
+    const job = startMerge(r, async (file) => {
+      const cap = await registerCaptureFile(file, name);
+      mergeCaptures.set(job.id, cap);
+    });
+    res.json(job);
   }),
 );
+app.get("/api/montage/merge/:id", (req, res) => {
+  const j = getMergeJob(String(req.params.id));
+  if (!j) return void res.status(404).json({ error: "Fusion introuvable" });
+  res.json({ ...j, capture: mergeCaptures.get(j.id) ?? null });
+});
 app.post(
   "/api/montage/:id/to-music",
   asyncRoute(async (req, res) => {

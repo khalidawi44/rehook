@@ -1013,15 +1013,35 @@ export async function montageToMusic(id: string): Promise<{ file: string }> {
   return saveMusic(fs.readFileSync(j.output), j.name);
 }
 
-/** Fusionne des clips (avec leurs coupes et effets) en une seule vidéo, rangée dans les Enregistrements. */
-export async function mergeClips(req: MontageRequest): Promise<{ file: string; durationS: number }> {
+/** Fusionne des clips (avec leurs coupes et effets) en une seule vidéo. Tâche suivie : progression en %. */
+export type MergeJob = { id: string; status: "running" | "done" | "error"; progress: number; file: string | null; durationS: number; error: string | null };
+const mergeJobs = new Map<string, MergeJob>();
+export const getMergeJob = (id: string) => mergeJobs.get(id) ?? null;
+
+export function startMerge(req: MontageRequest, onDone: (file: string) => Promise<unknown>): MergeJob {
   if (req.clips.length < 2) throw new Error("Il faut au moins deux clips à fusionner");
-  const clean: MontageRequest = { ...req, music: null, sounds: [], subtitles: null, texts: [], overlays: [], cover: null, fadeS: 0, outKind: "video" };
-  const { files, audios } = await prepare(clean);
-  const g = await buildGraph(clean, files, audios, true);
-  fs.mkdirSync(RENDERS_DIR, { recursive: true });
-  const outName = `fusion-${Date.now().toString(36)}.mp4`;
-  await runFfmpeg([...g.args, "-filter_complex", g.filters.join(";"), "-map", g.vOut, "-map", g.aOut, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", g.total.toFixed(3), outName], RENDERS_DIR, g.total, () => {});
-  const out = path.join(RENDERS_DIR, outName);
-  return { file: out, durationS: (await mediaDuration(out)) ?? g.total };
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  const job: MergeJob = { id, status: "running", progress: 0, file: null, durationS: 0, error: null };
+  mergeJobs.set(id, job);
+  (async () => {
+    const clean: MontageRequest = { ...req, music: null, sounds: [], subtitles: null, texts: [], overlays: [], cover: null, fadeS: 0, outKind: "video" };
+    const { files, audios } = await prepare(clean);
+    const g = await buildGraph(clean, files, audios, true);
+    job.durationS = g.total;
+    fs.mkdirSync(RENDERS_DIR, { recursive: true });
+    const outName = `fusion-${id}.mp4`;
+    // ultrafast : une fusion de longs morceaux (plusieurs minutes) doit rester rapide ; qualité gardée par le crf.
+    await runFfmpeg([...g.args, "-filter_complex", g.filters.join(";"), "-map", g.vOut, "-map", g.aOut, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", g.total.toFixed(3), outName], RENDERS_DIR, g.total, (p) => (job.progress = p * 0.97));
+    const out = path.join(RENDERS_DIR, outName);
+    job.durationS = (await mediaDuration(out)) ?? g.total;
+    job.file = out;
+    await onDone(out);
+    job.progress = 1;
+    job.status = "done";
+  })().catch((e) => {
+    job.status = "error";
+    job.error = (e as Error).message;
+    console.error("[rehook] fusion :", job.error);
+  });
+  return job;
 }
