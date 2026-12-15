@@ -18,6 +18,7 @@ import { VideoCard } from "./components/VideoCard";
 import { VideoModal } from "./components/VideoModal";
 import { RecreateModal } from "./components/RecreateModal";
 import { JobsPanel } from "./components/JobsPanel";
+import { TasksButton } from "./components/TasksButton";
 import { AccountsPanel } from "./components/AccountsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { ImportModal } from "./components/ImportModal";
@@ -274,6 +275,7 @@ export const App: React.FC = () => {
           </div>
           <div className="ml-auto flex items-center gap-2">
             <ChannelSwitcher notify={notify} />
+            {!IS_STATIC ? <TasksButton /> : null}
             <button onClick={openImport} className="hidden rounded-lg border border-zinc-700 px-3 py-2 text-sm hover:bg-zinc-800 sm:block">
               + Importer une URL
             </button>

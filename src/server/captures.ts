@@ -49,14 +49,28 @@ async function dimensions(file: string): Promise<{ width: number; height: number
   }
 }
 
-export type ConvertJob = { id: string; status: "running" | "done" | "error"; progress: number; capture: Capture | null; error: string | null };
+export type ConvertJob = { id: string; status: "running" | "done" | "error"; progress: number; capture: Capture | null; error: string | null; name?: string; startedAt?: number; endedAt?: number; copied?: boolean };
 const convertJobs = new Map<string, ConvertJob>();
+export const listConvertJobs = () => [...convertJobs.values()];
 export const getConvertJob = (id: string) => convertJobs.get(id) ?? null;
 
 /** Conversion en arrière-plan avec progression (durée connue côté navigateur). */
+/** Codecs de la première piste vidéo et audio. */
+async function streamCodecs(file: string): Promise<{ v: string; pix: string; a: string }> {
+  try {
+    const { stdout } = await execFileP(FFPROBE, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,pix_fmt", "-of", "json", file]);
+    const st = (JSON.parse(stdout).streams ?? []) as { codec_type: string; codec_name: string; pix_fmt?: string }[];
+    const v = st.find((x) => x.codec_type === "video");
+    const a = st.find((x) => x.codec_type === "audio");
+    return { v: v?.codec_name ?? "", pix: v?.pix_fmt ?? "", a: a?.codec_name ?? "" };
+  } catch {
+    return { v: "", pix: "", a: "" };
+  }
+}
+
 export function startCaptureConversion(webm: Buffer, name: string, durationHintS: number): ConvertJob {
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const job: ConvertJob = { id, status: "running", progress: 0, capture: null, error: null };
+  const job: ConvertJob = { id, status: "running", progress: 0, capture: null, error: null, name: name.trim() || "vidéo importée", startedAt: Date.now() };
   convertJobs.set(id, job);
   (async () => {
     const src = path.join(CAPTURES_DIR, `${id}.webm`);
@@ -64,8 +78,16 @@ export function startCaptureConversion(webm: Buffer, name: string, durationHintS
     fs.writeFileSync(src, webm);
     try {
       const total = Math.max(1, durationHintS || (await mediaDuration(src)) || 1);
+      // Vidéo déjà en H.264 (cas des MP4 et MOV du téléphone ou du PC) : recopiée telle quelle, en quelques
+      // secondes même pour 20 minutes. Sinon (WebM de l'enregistreur…) : réencodage.
+      const codecs = await streamCodecs(src);
+      const canCopy = codecs.v === "h264" && (codecs.pix === "yuv420p" || codecs.pix === "yuvj420p");
+      job.copied = canCopy;
+      const args = canCopy
+        ? ["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy", ...(codecs.a === "aac" ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "160k"]), "-movflags", "+faststart", out]
+        : ["-i", src, "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out];
       await new Promise<void>((resolve, reject) => {
-        const p = spawn(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1", "-i", src, "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", out]);
+        const p = spawn(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1", ...args]);
         let err = "";
         p.stdout.on("data", (d: Buffer) => {
           const m = String(d).match(/out_time_us=(\d+)/g);
@@ -79,12 +101,15 @@ export function startCaptureConversion(webm: Buffer, name: string, durationHintS
       const dim = await dimensions(out);
       const capture: Capture = { id, name: name.trim() || id, file: `${id}.mp4`, url: `/public/captures/${id}.mp4`, durationS, ...dim, createdAt: Math.floor(Date.now() / 1000) };
       writeMeta([capture, ...readMeta()]);
+      tagItem("capture", id);
       job.capture = capture;
       job.progress = 1;
       job.status = "done";
+      job.endedAt = Date.now();
     } catch (e) {
       job.status = "error";
       job.error = (e as Error).message;
+      job.endedAt = Date.now();
     } finally {
       fs.rmSync(src, { force: true });
     }

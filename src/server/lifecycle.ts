@@ -8,6 +8,7 @@ import type express from "express";
 import { db } from "./db.js";
 import { listMontages } from "./montage.js";
 import { runState } from "./collector.js";
+import { tasksRunning } from "./tasks.js";
 
 const clients = new Map<string, number>();
 let lastSeen = 0;
@@ -22,7 +23,7 @@ export function autoExitEnabled() {
 
 export function busy(): boolean {
   const running = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'running'").get() as { n: number }).n;
-  return running > 0 || capturesBusy() || soundsBusy() || listMontages().some((m) => m.status === "running") || runState.running || miftahBusy();
+  return running > 0 || capturesBusy() || soundsBusy() || listMontages().some((m) => m.status === "running") || runState.running || miftahBusy() || tasksRunning();
 }
 
 export function installLifecycle(app: express.Express) {

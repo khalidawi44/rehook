@@ -1044,14 +1044,15 @@ export async function montageToMusic(id: string): Promise<{ file: string }> {
 }
 
 /** Fusionne des clips (avec leurs coupes et effets) en une seule vidéo. Tâche suivie : progression en %. */
-export type MergeJob = { id: string; status: "running" | "done" | "error"; progress: number; file: string | null; durationS: number; error: string | null };
+export type MergeJob = { id: string; status: "running" | "done" | "error"; progress: number; file: string | null; durationS: number; error: string | null; name?: string; startedAt?: number; endedAt?: number };
+export const listMergeJobs = () => [...mergeJobs.values()];
 const mergeJobs = new Map<string, MergeJob>();
 export const getMergeJob = (id: string) => mergeJobs.get(id) ?? null;
 
-export function startMerge(req: MontageRequest, onDone: (file: string) => Promise<unknown>): MergeJob {
+export function startMerge(req: MontageRequest, onDone: (file: string) => Promise<unknown>, name = "fusion"): MergeJob {
   if (req.clips.length < 2) throw new Error("Il faut au moins deux clips à fusionner");
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-  const job: MergeJob = { id, status: "running", progress: 0, file: null, durationS: 0, error: null };
+  const job: MergeJob = { id, status: "running", progress: 0, file: null, durationS: 0, error: null, name, startedAt: Date.now() };
   mergeJobs.set(id, job);
   (async () => {
     const clean: MontageRequest = { ...req, music: null, sounds: [], subtitles: null, texts: [], overlays: [], erases: [], cover: null, fadeS: 0, outKind: "video" };
@@ -1092,9 +1093,11 @@ export function startMerge(req: MontageRequest, onDone: (file: string) => Promis
     await onDone(out);
     job.progress = 1;
     job.status = "done";
+    job.endedAt = Date.now();
   })().catch((e) => {
     job.status = "error";
     job.error = (e as Error).message;
+    job.endedAt = Date.now();
     console.error("[rehook] fusion :", job.error);
   });
   return job;

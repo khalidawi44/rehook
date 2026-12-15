@@ -1,5 +1,6 @@
 // API Rehook + fichiers statiques (interface compilée, miniatures, rendus).
 import { miftahOutFile } from "./miftah-out.js";
+import { dismissTask, listTasks, registerTaskSource, taskEnd, taskFail, taskStart, type Task } from "./tasks.js";
 import { inActiveChannel, retagChannel, tagItem, tagLegacy, type ScopeKind } from "./scope.js";
 import { appendSound, beginSound, finishSound, recoverSounds, saveSoundCover } from "./sounds.js";
 import "./env.js";
@@ -28,9 +29,9 @@ import { feedCards, feedCategories, listCards, stats, toCard, type ListQuery } f
 import { discoveryMode, importUrls, log, runCollection, runState, runWatch, scheduleRefresh } from "./collector.js";
 import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
-import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, registerCaptureFile, renameCapture, saveCapture, startCaptureConversion } from "./captures.js";
+import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, registerCaptureFile, renameCapture, saveCapture, startCaptureConversion, listConvertJobs } from "./captures.js";
 import { ensureSourceFile, lastSourceError } from "./recreate/analyze.js";
-import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, startMerge, getMergeJob, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
+import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, startMerge, getMergeJob, listMergeJobs, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -52,7 +53,7 @@ import { imageProvider } from "./recreate/images.js";
 import { voiceProvider } from "./recreate/voice.js";
 import { COVERS_DIR, PUBLIC_DIR, RENDERS_DIR, ROOT } from "./paths.js";
 import { authEnabled, installAuth } from "./auth.js";
-import { registerMiftah } from "./miftah/index.js";
+import { miftahJobs, registerMiftah } from "./miftah/index.js";
 import { registerEquipe } from "./miftah/equipe.js";
 import { autoExitEnabled, busy, installLifecycle } from "./lifecycle.js";
 import { applyUpdate, checkUpdate, scheduleUpdateChecks, updatable, updateState } from "./update.js";
@@ -189,8 +190,49 @@ app.post(
     const text = typeof req.body?.text === "string" ? req.body.text : "";
     const all = [...urls, ...text.split(/\s+/)].map((u) => u.trim()).filter((u) => /^https?:\/\/\S+\.\S+/i.test(u));
     if (!all.length) return void res.status(400).json({ error: "Aucun lien reconnu (il doit commencer par https://)" });
-    res.json(await importUrls(all));
+    const t = taskStart("import", all.length > 1 ? `Import de ${all.length} liens` : `Import : ${all[0].slice(0, 80)}`, "Montage, chutier Vidéos (et « Mes imports »)");
+    try {
+      const r = await importUrls(all);
+      if (r.ok) taskEnd(t, r.errors.length ? { error: r.errors[0] } : {});
+      else taskFail(t, r.errors[0] ?? "Import impossible");
+      res.json(r);
+    } catch (e) {
+      taskFail(t, (e as Error).message);
+      throw e;
+    }
   }),
+);
+
+// ---- Centre des tâches ---------------------------------------------------------
+app.get("/api/tasks", (_req, res) => res.json(listTasks()));
+app.post("/api/tasks/:id/dismiss", (req, res) => {
+  dismissTask(String(req.params.id));
+  res.json({ ok: true });
+});
+registerTaskSource(() =>
+  listMontages().map((j): Task => ({
+    id: `m${j.id}`,
+    kind: j.kind && j.kind !== "video" ? "son" : "export",
+    label: `Export « ${j.name} »${j.kind && j.kind !== "video" ? ` (${j.kind.toUpperCase()})` : ""}`,
+    status: j.status,
+    progress: j.progress,
+    startedAt: j.createdAt * 1000,
+    endedAt: null,
+    error: j.error,
+    url: j.url,
+    where: j.miftah ? "À la racine du dossier Miftâh" : "Montage, onglet Export",
+  })),
+);
+registerTaskSource(() =>
+  listMergeJobs().map((j): Task => ({ id: `f${j.id}`, kind: "fusion", label: `Fusion « ${j.name ?? "fusion"} »`, status: j.status, progress: j.progress, startedAt: j.startedAt ?? Date.now(), endedAt: j.endedAt ?? null, error: j.error, url: null, where: "Montage, chutier Enregistrements" })),
+);
+registerTaskSource(() =>
+  listConvertJobs().map((j): Task => ({ id: `c${j.id}`, kind: "conversion", label: `${j.copied ? "Mise en place" : "Conversion"} de « ${j.name ?? "vidéo"} »`, status: j.status, progress: j.progress, startedAt: j.startedAt ?? Date.now(), endedAt: j.endedAt ?? null, error: j.error, url: j.capture?.url ?? null, where: "Montage, chutier Enregistrements" })),
+);
+registerTaskSource(() =>
+  miftahJobs()
+    .filter((j) => j.status !== "attente")
+    .map((j): Task => ({ id: `s${j.id}`, kind: "rendu", label: `Studio Miftâh : « ${j.request.title} »`, status: j.status === "en cours" ? "running" : j.status === "terminé" ? "done" : "error", progress: j.progress, startedAt: j.createdAt, endedAt: null, error: j.status === "erreur" ? j.log[j.log.length - 1] ?? "erreur" : null, url: j.video ? `/renders/${j.video}` : null, where: j.exportedTo ?? "Studio Miftâh" })),
 );
 
 app.post(
@@ -658,10 +700,14 @@ app.post(
     const r = parseMontage(req.body?.montage);
     if (typeof r === "string") return void res.status(400).json({ error: r });
     const name = String(req.body?.name ?? "fusion");
-    const job = startMerge(r, async (file) => {
-      const cap = await registerCaptureFile(file, name);
-      mergeCaptures.set(job.id, cap);
-    });
+    const job = startMerge(
+      r,
+      async (file) => {
+        const cap = await registerCaptureFile(file, name);
+        mergeCaptures.set(job.id, cap);
+      },
+      name,
+    );
     res.json(job);
   }),
 );

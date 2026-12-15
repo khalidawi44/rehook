@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { localStart, localUpdate } from "../tasks";
 import { EraseLive, EraserCanvas, grabFrame, type EraserHandle, type LiveZone } from "./Eraser";
 import {
   api,
@@ -1108,12 +1109,25 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   };
   const uploadVideo = async (file: File) => {
     setUploading(true);
+    const name = file.name.replace(/\.[^.]+$/, "");
+    // Suivi dans « 📥 Tâches » : l'envoi (barre qui monte), puis la mise en place côté Rehook.
+    const t = localStart(`« ${name} » (${(file.size / 1048576).toFixed(0)} Mo)`, "Montage, chutier Enregistrements");
+    notify("Envoi lancé : suis la barre dans « 📥 Tâches », en haut. Tu peux continuer à travailler.");
     try {
-      const c = await api.saveCapture(file, file.name.replace(/\.[^.]+$/, ""));
-      notify(`Fichier importé (${fmtDuration(c.durationS)})`);
+      const { jobId } = await api.uploadCaptureAsync(file, name, 0, (p) => localUpdate(t, { progress: p * 0.9 }));
+      localUpdate(t, { label: `« ${name} » : envoyée, mise en place…`, progress: 0.9 });
+      let j = await api.captureJob(jobId);
+      while (j.status === "running") {
+        await new Promise((r) => setTimeout(r, 1000));
+        j = await api.captureJob(jobId);
+      }
+      if (j.status === "error" || !j.capture) throw new Error(j.error ?? "Conversion échouée");
+      localUpdate(t, { status: "done", progress: 1, endedAt: Date.now(), label: `« ${name} » (${fmtDuration(j.capture.durationS)})`, url: j.capture.url });
+      notify(`Fichier importé (${fmtDuration(j.capture.durationS)}) : chutier Enregistrements.`);
       await loadSources();
       setLibTab("captures");
     } catch (e) {
+      localUpdate(t, { status: "error", endedAt: Date.now(), error: (e as Error).message });
       notify((e as Error).message);
     } finally {
       setUploading(false);
