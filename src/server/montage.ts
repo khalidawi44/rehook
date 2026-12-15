@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { db, type VideoRow } from "./db.js";
 import { FFMPEG, FFPROBE, mediaDuration } from "./media.js";
 import { fastMerge, hardwareEncoder } from "./fast-merge.js";
+import { checkSpace, estimateBytes } from "./disk.js";
 import { PUBLIC_DIR, RENDERS_DIR } from "./paths.js";
 import { CAPTURES_DIR, allCaptures, listCaptures } from "./captures.js";
 import { ensureSourceFile } from "./recreate/analyze.js";
@@ -88,11 +89,26 @@ async function eraseGraph(maskFile: string, W: number, H: number, tag: string, r
   if (!scaled) return "";
   const boxes = await maskBoxes(scaled, W, H);
   if (!boxes.length) return "";
-  // Hors de sa période, la zone ne fait rien : le remplissage est coupé, donc la fusion rend l'image telle quelle.
+  // Rapide : on ne travaille que sur un petit rectangle autour de chaque zone (pas sur toute l'image), puis on le
+  // repose à sa place. Hors de sa période, la zone n'est pas reposée : l'image reste telle quelle.
   const en = range ? `:enable='between(t,${range.a.toFixed(3)},${range.b.toFixed(3)})'` : "";
-  const fill = boxes.map((b) => `delogo=x=${b.x}:y=${b.y}:w=${b.w}:h=${b.h}${en}`).join(",");
   const soft = Math.max(1, Math.round(W / 270));
-  return `split[eo${tag}][et${tag}];[et${tag}]${fill},noise=alls=5:allf=t${en}[ed${tag}];movie=${scaled},format=gray,gblur=sigma=${soft},format=gbrp[em${tag}];[eo${tag}][ed${tag}][em${tag}]maskedmerge`;
+  const m = Math.max(8, soft * 4);
+  const ev = (n: number) => Math.max(0, Math.floor(n / 2) * 2);
+  return boxes
+    .map((b, k) => {
+      const t = `${tag}_${k}`;
+      const x0 = ev(b.x - m);
+      const y0 = ev(b.y - m);
+      const cw = Math.min(W - x0, ev(b.w + 2 * m + 1) + 2);
+      const ch = Math.min(H - y0, ev(b.h + 2 * m + 1) + 2);
+      const dx = Math.max(1, b.x - x0);
+      const dy = Math.max(1, b.y - y0);
+      const dw = Math.max(4, Math.min(cw - dx - 1, b.w));
+      const dh = Math.max(4, Math.min(ch - dy - 1, b.h));
+      return `split[eo${t}][et${t}];[et${t}]crop=${cw}:${ch}:${x0}:${y0},format=gbrp,split[ea${t}][eb${t}];[eb${t}]delogo=x=${dx}:y=${dy}:w=${dw}:h=${dh},noise=alls=5:allf=t[ed${t}];movie=${scaled},format=gray,gblur=sigma=${soft},crop=${cw}:${ch}:${x0}:${y0},format=gbrp[em${t}];[ea${t}][ed${t}][em${t}]maskedmerge,format=yuv420p[er${t}];[eo${t}][er${t}]overlay=${x0}:${y0}${en}`;
+    })
+    .join(",");
 }
 
 /** Toutes les zones de gomme d'un clip, enchaînées. Les périodes sont ramenées au temps du clip (après coupe et vitesse). */
@@ -108,7 +124,7 @@ async function clipEraseGraph(c: Clip, W: number, H: number, tag: string): Promi
     const g = await eraseGraph(z.mask, W, H, `${tag}_${k}`, { a, b });
     if (g) parts.push(g);
   }
-  return parts.length ? `format=gbrp,${parts.join(",")},format=yuv420p` : "";
+  return parts.length ? `format=yuv420p,${parts.join(",")}` : "";
 }
 
 /** Aperçu de la gomme sur une image fixe : même filtre qu'à l'export. */
@@ -126,7 +142,7 @@ export async function erasePreview(frame: Buffer, mask: string): Promise<Buffer 
     if (!W || !H) return null;
     const g = await eraseGraph(mask, W, H, "p");
     if (!g) return null;
-    const graph = `format=gbrp,${g},format=yuv420p`;
+    const graph = `format=yuv420p,${g}`;
     await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", path.basename(input), "-filter_complex", `[0:v]scale=${W}:${H},${graph}[o]`, "-map", "[o]", "-frames:v", "1", "-q:v", "3", path.basename(output)], { cwd: RENDERS_DIR });
     return fs.readFileSync(output);
   } finally {
@@ -197,6 +213,8 @@ export type MontageRequest = {
   padColor?: string;
   /** Gommes qui traversent les morceaux : masque et période en temps du montage (s). */
   erases?: { mask: string; start: number; end: number }[];
+  /** Nombre de formats en plus à sortir après la vidéo finale (pour vérifier la place sur le disque). */
+  extraFormats?: number;
   /** Sons posés sur la piste son. */
   sounds?: SoundItem[];
   /** Sortie : vidéo MP4 (par défaut) ou seulement le son du montage, en MP3 ou en WAV. */
@@ -696,7 +714,7 @@ async function buildGraph(req: MontageRequest, files: string[], audios: boolean[
       if (g) gParts.push(g);
     }
     if (gParts.length) {
-      filters.push(`${vOut}format=gbrp,${gParts.join(",")},format=yuv420p[vger]`);
+      filters.push(`${vOut}format=yuv420p,${gParts.join(",")}[vger]`);
       vOut = "[vger]";
     }
     overlays.forEach((o, k) => {
@@ -932,6 +950,7 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
     const g = await buildGraph(req, files, audios, true);
     job.durationS = g.total;
     fs.mkdirSync(RENDERS_DIR, { recursive: true });
+    checkSpace(estimateBytes(g.total, req.width, req.height) * (1 + (req.extraFormats ?? 0)));
     const W = Math.max(16, Math.round(req.width / 2) * 2);
     const H = Math.max(16, Math.round(req.height / 2) * 2);
     let vOut = g.vOut;
@@ -950,7 +969,7 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
     const outName = `montage-${id}.mp4`;
     try {
       await runFfmpeg(
-        [...g.args, "-filter_complex", filters.join(";"), "-map", vOut, "-map", g.aOut, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", g.total.toFixed(3), outName],
+        [...g.args, "-filter_complex", filters.join(";"), "-map", vOut, "-map", g.aOut, ...(await videoEncoder()), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", g.total.toFixed(3), outName],
         RENDERS_DIR,
         g.total,
         (p) => (job.progress = p),
@@ -995,7 +1014,7 @@ function convertGraph(W: number, H: number, mode: FormatMode): string {
 /** Lance la vidéo finale, puis ses déclinaisons dans les formats demandés (une tâche par fichier, visibles tout de suite). */
 export async function startMontageFormats(req: MontageRequest, formats: OutFormat[], mode: FormatMode): Promise<MontageJob[]> {
   if (req.outKind && req.outKind !== "video") return [await startMontage(req)];
-  const master = await startMontage(req);
+  const master = await startMontage({ ...req, extraFormats: formats.length });
   const even = (n: number) => Math.max(16, Math.round(n / 2) * 2);
   const W0 = even(req.width);
   const H0 = even(req.height);
@@ -1018,7 +1037,7 @@ export async function startMontageFormats(req: MontageRequest, formats: OutForma
       try {
         const outName = `montage-${job.id}.mp4`;
         await runFfmpeg(
-          ["-hide_banner", "-loglevel", "error", "-y", "-i", master.output, "-filter_complex", convertGraph(f.w, f.h, mode), "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", outName],
+          ["-hide_banner", "-loglevel", "error", "-y", "-i", master.output, "-filter_complex", convertGraph(f.w, f.h, mode), "-map", "[v]", "-map", "0:a?", ...(await videoEncoder()), "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", outName],
           RENDERS_DIR,
           master.durationS || 1,
           (p) => (job.progress = p),
@@ -1101,4 +1120,9 @@ export function startMerge(req: MontageRequest, onDone: (file: string) => Promis
     console.error("[rehook] fusion :", job.error);
   });
   return job;
+}
+
+/** Encodeur vidéo des exports : la carte graphique si elle sait faire (bien plus rapide), sinon le processeur. */
+async function videoEncoder(): Promise<string[]> {
+  return (await hardwareEncoder()) ?? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"];
 }

@@ -15,6 +15,10 @@ export function TasksButton() {
   const [server, setServer] = useState<T[]>([]);
   const [, force] = useState(0);
   const [open, setOpen] = useState(false);
+  const [disk, setDisk] = useState<{ label: string; low: boolean } | null>(null);
+  useEffect(() => {
+    if (open) void fetch("/api/disk").then((r) => r.json()).then(setDisk).catch(() => {});
+  }, [open]);
   const seen = useRef(new Set<string>());
   const loaded = useRef(false);
   useEffect(() => onLocalTasks(() => force((n) => n + 1)), []);
@@ -77,6 +81,7 @@ export function TasksButton() {
             <b className="flex-1">📥 Tâches</b>
             <button onClick={() => setOpen(false)} className="rounded px-2 text-zinc-400 hover:bg-zinc-800">✕</button>
           </div>
+          {disk ? <p className={`mb-2 text-xs ${disk.low ? "font-semibold text-red-400" : "text-zinc-400"}`}>💾 Disque de Rehook : {disk.label} libres{disk.low ? " : presque plein, les exports longs vont échouer. Libère de la place." : ""}</p> : null}
           {!all.length ? <p className="text-sm text-zinc-500">Rien en cours. Les envois de vidéos, imports par lien, exports et fusions apparaissent ici, avec leur progression.</p> : null}
           <ul className="space-y-2">
             {all.map((t) => {

@@ -1,5 +1,6 @@
 // API Rehook + fichiers statiques (interface compilée, miniatures, rendus).
 import { miftahOutFile } from "./miftah-out.js";
+import { diskInfo } from "./disk.js";
 import { dismissTask, listTasks, registerTaskSource, taskEnd, taskFail, taskStart, type Task } from "./tasks.js";
 import { inActiveChannel, retagChannel, tagItem, tagLegacy, type ScopeKind } from "./scope.js";
 import { appendSound, beginSound, finishSound, recoverSounds, saveSoundCover } from "./sounds.js";
@@ -205,6 +206,7 @@ app.post(
 
 // ---- Centre des tâches ---------------------------------------------------------
 app.get("/api/tasks", (_req, res) => res.json(listTasks()));
+app.get("/api/disk", (_req, res) => res.json(diskInfo()));
 app.post("/api/tasks/:id/dismiss", (req, res) => {
   dismissTask(String(req.params.id));
   res.json({ ok: true });
