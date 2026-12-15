@@ -10,6 +10,7 @@ import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { db, type VideoRow } from "./db.js";
 import { FFMPEG, FFPROBE, mediaDuration } from "./media.js";
+import { fastMerge, hardwareEncoder } from "./fast-merge.js";
 import { PUBLIC_DIR, RENDERS_DIR } from "./paths.js";
 import { CAPTURES_DIR, allCaptures, listCaptures } from "./captures.js";
 import { ensureSourceFile } from "./recreate/analyze.js";
@@ -1053,16 +1054,40 @@ export function startMerge(req: MontageRequest, onDone: (file: string) => Promis
   const job: MergeJob = { id, status: "running", progress: 0, file: null, durationS: 0, error: null };
   mergeJobs.set(id, job);
   (async () => {
-    const clean: MontageRequest = { ...req, music: null, sounds: [], subtitles: null, texts: [], overlays: [], cover: null, fadeS: 0, outKind: "video" };
+    const clean: MontageRequest = { ...req, music: null, sounds: [], subtitles: null, texts: [], overlays: [], erases: [], cover: null, fadeS: 0, outKind: "video" };
     const { files, audios } = await prepare(clean);
-    const g = await buildGraph(clean, files, audios, true);
-    job.durationS = g.total;
     fs.mkdirSync(RENDERS_DIR, { recursive: true });
     const outName = `fusion-${id}.mp4`;
-    // ultrafast : une fusion de longs morceaux (plusieurs minutes) doit rester rapide ; qualité gardée par le crf.
-    await runFfmpeg([...g.args, "-filter_complex", g.filters.join(";"), "-map", g.vOut, "-map", g.aOut, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", g.total.toFixed(3), outName], RENDERS_DIR, g.total, (p) => (job.progress = p * 0.97));
     const out = path.join(RENDERS_DIR, outName);
-    job.durationS = (await mediaDuration(out)) ?? g.total;
+    const t0 = Date.now();
+    // 1. Fusion rapide : les vidéos sont recopiées telles quelles, seuls les raccords sont réencodés.
+    const c0 = clean.clips[0];
+    const general = clean.transition && clean.transition.type !== "none" ? clean.transition : null;
+    const jn = c0.joinNext === undefined || c0.joinNext === null ? general : c0.joinNext.type === "none" ? null : c0.joinNext;
+    const lens = clean.clips.map(clipLen);
+    const jd = jn ? Math.min(1.5, Math.max(0.1, jn.durationS)) : 0;
+    const join = jn && lens[0] > jd * 2 + 0.1 && lens[1] > jd * 2 + 0.1 ? { type: jn.type, d: jd } : null;
+    let fast = null;
+    if (clean.clips.length === 2) {
+      try {
+        fast = await fastMerge(clean.clips.map((c, i) => ({ file: files[i], clip: c })), join, RENDERS_DIR, out, (p) => (job.progress = p));
+      } catch (e) {
+        console.warn("[rehook] fusion rapide impossible, réencodage :", (e as Error).message.slice(0, 300));
+        fs.rmSync(out, { force: true });
+      }
+    }
+    if (fast) {
+      console.log(`[rehook] fusion rapide : ${Math.round(fast.copiedS)} s recopiées, ${fast.reencodedS.toFixed(1)} s réencodées, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    } else {
+      // 2. Sinon (formats différents, effets, gomme) : réencodage complet, sur la carte graphique si possible.
+      const g = await buildGraph(clean, files, audios, true);
+      job.durationS = g.total;
+      const hw = await hardwareEncoder();
+      const venc = hw ?? ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18"];
+      await runFfmpeg([...g.args, "-filter_complex", g.filters.join(";"), "-map", g.vOut, "-map", g.aOut, ...venc, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-t", g.total.toFixed(3), outName], RENDERS_DIR, g.total, (p) => (job.progress = p * 0.97));
+      console.log(`[rehook] fusion réencodée (${hw ? hw[1] : "processeur"}) : ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    }
+    job.durationS = (await mediaDuration(out)) ?? job.durationS;
     job.file = out;
     await onDone(out);
     job.progress = 1;
