@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import express, { type Express } from "express";
 import Anthropic from "@anthropic-ai/sdk";
-import { DATA_DIR, RENDERS_DIR } from "../paths.js";
+import { DATA_DIR, RENDERS_DIR, renderFile } from "../paths.js";
 import { miftahEvents, miftahJobs, type MiftahJob } from "./index.js";
 import { browserCollectAccount, browserCollectHashtag } from "../providers/tiktok-browser.js";
 import { fetchTikTokProfile } from "../providers/tiktok-page.js";
@@ -182,8 +182,8 @@ async function enqueue(job: MiftahJob) {
     series: r.series,
     episode: r.episode,
     createdAt: Date.now(),
-    video: path.join(RENDERS_DIR, job.video),
-    cover: job.cover ? path.join(RENDERS_DIR, job.cover) : null,
+    video: renderFile(job.video),
+    cover: job.cover ? renderFile(job.cover) : null,
     plannedAt: nextSlot(),
     platforms: [...st.settings.platforms],
     texts: textsFor(job),

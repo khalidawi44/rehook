@@ -38,7 +38,7 @@ import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify as promisifyFn } from "node:util";
 import { CAPTURES_DIR, listCaptures as listCapturesForExtract } from "./captures.js";
-import { RENDERS_DIR as RENDERS } from "./paths.js";
+import { RENDERS_DIR as RENDERS, renderFile } from "./paths.js";
 import { fetchTikTokProfile } from "./providers/tiktok-page.js";
 import { removeDemo, seedDemo } from "./providers/demo.js";
 import { createJob, deleteJob, dubJob, getJob, listJobs, retryJob } from "./recreate/index.js";
@@ -52,7 +52,7 @@ import { listReminders } from "./reminders.js";
 import { postizAnalytics } from "./publish.js";
 import { imageProvider } from "./recreate/images.js";
 import { voiceProvider } from "./recreate/voice.js";
-import { COVERS_DIR, PUBLIC_DIR, RENDERS_DIR, ROOT } from "./paths.js";
+import { COVERS_DIR, LEGACY_RENDERS_DIR, PUBLIC_DIR, RENDERS_DIR, ROOT } from "./paths.js";
 import { authEnabled, installAuth } from "./auth.js";
 import { miftahJobs, registerMiftah } from "./miftah/index.js";
 import { registerEquipe } from "./miftah/equipe.js";
@@ -222,7 +222,7 @@ registerTaskSource(() =>
     endedAt: null,
     error: j.error,
     url: j.url,
-    where: j.miftah ? "À la racine du dossier Miftâh" : "Montage, onglet Export",
+    where: j.output ?? (j.miftah ? "À la racine du dossier Miftâh" : "Montage, onglet Export"),
   })),
 );
 registerTaskSource(() =>
@@ -746,7 +746,7 @@ async function sourceFile(kind: string, id: string): Promise<string | null> {
     return c ? path.join(CAPTURES_DIR, c.file) : null;
   }
   if (kind === "render") {
-    const f = path.join(RENDERS, `rehook-${Number(id)}.mp4`);
+    const f = renderFile(`rehook-${Number(id)}.mp4`);
     return fs.existsSync(f) ? f : null;
   }
   return null;
@@ -913,7 +913,7 @@ app.post(
       const c = listCapturesForExtract().find((x) => x.id === src.id);
       file = c ? path.join(CAPTURES_DIR, c.file) : null;
     } else if (src.kind === "render") {
-      file = path.join(RENDERS, `rehook-${Number(src.id)}.mp4`);
+      file = renderFile(`rehook-${Number(src.id)}.mp4`);
     }
     if (!file || !fs.existsSync(file)) return void res.status(404).json({ error: "Fichier source introuvable" });
     const inS = Number(req.body?.inS ?? 0);
@@ -1019,6 +1019,7 @@ app.post(
 
 app.use("/covers", express.static(COVERS_DIR, { maxAge: "7d" }));
 app.use("/renders", express.static(RENDERS_DIR, { acceptRanges: true }));
+if (LEGACY_RENDERS_DIR !== RENDERS_DIR) app.use("/renders", express.static(LEGACY_RENDERS_DIR, { acceptRanges: true }));
 // Exports du compte Miftâh rangés à la racine du dossier Miftâh du PC (seulement les fichiers de la racine).
 app.get("/miftah-out/:file", (req, res) => {
   const f = miftahOutFile(String(req.params.file));

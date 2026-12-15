@@ -12,7 +12,7 @@ import { db, type VideoRow } from "./db.js";
 import { FFMPEG, FFPROBE, mediaDuration } from "./media.js";
 import { fastMerge, hardwareEncoder } from "./fast-merge.js";
 import { checkSpace, estimateBytes } from "./disk.js";
-import { PUBLIC_DIR, RENDERS_DIR } from "./paths.js";
+import { PUBLIC_DIR, RENDERS_DIR, renderFile } from "./paths.js";
 import { CAPTURES_DIR, allCaptures, listCaptures } from "./captures.js";
 import { ensureSourceFile } from "./recreate/analyze.js";
 import { buildAss, DEFAULT_STYLE, transcribeAudio, wordsToCues, type Cue, type SubtitleStyle, type TextItem } from "./subtitles.js";
@@ -275,7 +275,7 @@ async function resolveSource(src: ClipSource): Promise<string> {
     if (!c) throw new Error("Enregistrement introuvable : " + src.id);
     return path.join(CAPTURES_DIR, c.file);
   }
-  const f = path.join(RENDERS_DIR, `rehook-${Number(src.id)}.mp4`);
+  const f = renderFile(`rehook-${Number(src.id)}.mp4`);
   if (!fs.existsSync(f)) throw new Error("Rendu introuvable : " + src.id);
   return f;
 }
@@ -300,7 +300,7 @@ export async function montageSources() {
     )
     .all(activeChannel()) as { id: number; caption: string; duration_s: number | null; cover_file: string | null; cover_url: string | null; posted_at: number | null; favorite: number; imported_at: number | null; handle: string; followed: number; views: number | null }[];
   const renders = (db.prepare("SELECT j.id, j.brief, j.created_at FROM jobs j JOIN videos v ON v.id = j.video_id WHERE j.status = 'done' AND j.output_file IS NOT NULL AND v.channel_id = ? ORDER BY j.id DESC").all(activeChannel()) as { id: number; brief: string | null; created_at: number }[])
-    .filter((j) => fs.existsSync(path.join(RENDERS_DIR, `rehook-${j.id}.mp4`)))
+    .filter((j) => fs.existsSync(renderFile(`rehook-${j.id}.mp4`)))
     .map((j) => {
       let title = `Recréation #${j.id}`;
       try {
@@ -963,7 +963,7 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
       assFile = `montage-${id}.ass`;
       fs.writeFileSync(path.join(RENDERS_DIR, assFile), buildAss({ width: W, height: H, cues, style, texts }));
       // Chemins relatifs au dossier de rendu : pas d'échappement de « : » ni de « \ » (Windows).
-      filters.push(`${vOut}subtitles=${assFile}:fontsdir=../public/fonts[vsub]`);
+      filters.push(`${vOut}subtitles=${assFile}:fontsdir=${fontsNearRenders()}[vsub]`);
       vOut = "[vsub]";
     }
     const outName = `montage-${id}.mp4`;
@@ -1125,4 +1125,18 @@ export function startMerge(req: MontageRequest, onDone: (file: string) => Promis
 /** Encodeur vidéo des exports : la carte graphique si elle sait faire (bien plus rapide), sinon le processeur. */
 async function videoEncoder(): Promise<string[]> {
   return (await hardwareEncoder()) ?? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"];
+}
+
+/** Polices pour les sous-titres, à côté des rendus (chemin relatif simple, même si les rendus sont sur un autre disque). */
+function fontsNearRenders(): string {
+  const src = path.join(PUBLIC_DIR, "fonts");
+  if (path.resolve(RENDERS_DIR, "..", "public") === path.resolve(PUBLIC_DIR)) return "../public/fonts";
+  const dst = path.join(RENDERS_DIR, "fonts");
+  try {
+    fs.mkdirSync(dst, { recursive: true });
+    for (const f of fs.readdirSync(src)) if (!fs.existsSync(path.join(dst, f))) fs.copyFileSync(path.join(src, f), path.join(dst, f));
+  } catch {
+    // pas de polices : ffmpeg prendra celles du système
+  }
+  return "fonts";
 }

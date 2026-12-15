@@ -9,7 +9,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { db, type JobRow } from "./db.js";
-import { DATA_DIR, RENDERS_DIR, ROOT } from "./paths.js";
+import { DATA_DIR, RENDERS_DIR, ROOT, renderFile } from "./paths.js";
 import { getMontage } from "./montage.js";
 import { addReminder } from "./reminders.js";
 
@@ -72,7 +72,7 @@ export function resolvePublishSource(src: PublishSource): { file: string; url: s
   if (src.kind === "render") {
     const job = db.prepare("SELECT * FROM jobs WHERE id = ?").get(Number(src.id)) as JobRow | undefined;
     if (!job?.output_file) throw new Error("Recréation introuvable ou pas encore rendue");
-    const file = path.join(RENDERS_DIR, job.output_file);
+    const file = renderFile(job.output_file);
     let context = "";
     try {
       const b = JSON.parse(job.brief ?? "{}") as { title?: string; hook?: string; caption?: string; hashtags?: string[]; sourceSummary?: string; mechanism?: string; language?: string; scenes?: { narration: string }[] };

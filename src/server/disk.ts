@@ -1,8 +1,8 @@
 // Place libre sur le disque de Rehook : vérifiée avant un export, affichée dans « 📥 Tâches ».
 import fs from "node:fs";
-import { DATA_DIR } from "./paths.js";
+import { RENDERS_DIR } from "./paths.js";
 
-export function freeBytes(dir = DATA_DIR): number | null {
+export function freeBytes(dir = RENDERS_DIR): number | null {
   try {
     const st = fs.statfsSync(dir);
     return st.bavail * st.bsize;
@@ -29,5 +29,6 @@ export function checkSpace(needBytes: number) {
 
 export const diskInfo = () => {
   const free = freeBytes();
-  return free == null ? null : { free, label: go(free), low: free < 5e9 };
+  return free == null ? null : { free, label: `${go(free)} (dossier des rendus : ${RENDERS_DIR})`, low: free < 5e9 };
 };
+export const goLabel = go;
