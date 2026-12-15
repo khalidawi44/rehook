@@ -259,11 +259,9 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
   const [beatQ, setBeatQ] = useState("");
   const [beatHits, setBeatHits] = useState<Hit[]>([]);
   const searchFree = async (q: string): Promise<Hit[]> => {
-    const [a, b] = await Promise.all([
-      call<Hit[]>(`/api/miftah/nasa?kind=video&q=${encodeURIComponent(q)}`).catch(() => [] as Hit[]),
-      call<{ hits: (Hit & { license: string; source: string })[] }>(`/api/miftah/commons?q=${encodeURIComponent(q)}`).then((r) => r.hits.map((h) => ({ ...h, title: `${h.title}, ${h.license} : ${h.source}` }))).catch(() => [] as Hit[]),
-    ]);
-    return [...b, ...a];
+    return call<{ hits: (Hit & { license: string; source: string })[] }>(`/api/miftah/commons?q=${encodeURIComponent(q)}`)
+      .then((r) => r.hits.map((h) => ({ ...h, title: `${h.title}, ${h.license} : ${h.source}` })))
+      .catch(() => [] as Hit[]);
   };
   const search = async (i: number, kind: "video" | "image" | "libre" = "video") => {
     const q = f.scenes[i].query || f.title;
@@ -508,7 +506,7 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
                     <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap gap-1">
                       <input className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1" placeholder="recherche en anglais (river, flowers, rain…)" value={beatQ} onChange={(e) => setBeatQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && searchFree(beatQ).then(setBeatHits)} />
-                      <Btn onClick={() => { setBusy("beat"); searchFree(beatQ || b.word).then((r) => { setBeatHits(r); if (!r.length) notify("Aucune vidéo libre trouvée"); }).finally(() => setBusy("")); }} disabled={busy === "beat"}>Chercher (NASA + Wikimedia, domaine public)</Btn>
+                      <Btn onClick={() => { setBusy("beat"); searchFree(beatQ || b.word).then((r) => { setBeatHits(r); if (!r.length) notify("Aucune vidéo libre trouvée"); }).finally(() => setBusy("")); }} disabled={busy === "beat"}>Chercher (Pexels, Pixabay, NASA, Wikimedia)</Btn>
                     </div>
                     {beatHits.length ? (
                       <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">

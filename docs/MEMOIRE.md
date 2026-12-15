@@ -170,3 +170,9 @@ Côté code :
 - Trop de blanc entre l'arabe et le français : silences coupés, écart 0,06 s.
 - Même timbre pour les deux voix : l'arabe est fait avec Chatterbox multilingue (clone de la voix Rémy) et mis en cache ; repli Edge Hamed si la phrase n'est pas en cache.
 - Vidéos libres : Wikimedia Commons filtré sur domaine public et CC0 (aucune licence avec conditions).
+
+## Sources de vidéos élargies (15/12/2026)
+- Fabrice accepte toutes les vidéos libres, y compris avec obligation de citer l'auteur (cité dans sources-images.txt). Vidéos seulement, propres : pas de gros logo (Pixabay, NOAA…) au milieu.
+- ina.fr n'est pas une source libre (archives sous droits, licence payante) : pas utilisé.
+- Pexels et Pixabay demandent une clé gratuite (compte à créer par Fabrice) : PEXELS_API_KEY et PIXABAY_API_KEY dans E:\REHOOK\.env.
+- La voix arabe clonée répétait « wa sallam » : générateur avec contrôle faster-whisper (jusqu'à 6 essais).

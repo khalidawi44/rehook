@@ -11,7 +11,7 @@ import type { Brief } from "./brief.js";
 export type StockClip = { file: string; durationS: number; width: number; height: number; credit: string; url: string };
 
 /** Candidat commun aux fournisseurs. */
-type StockVideo = {
+export type StockVideo = {
   id: string;
   duration: number;
   thumb: string;
@@ -38,7 +38,7 @@ type PexelsVideo = {
   video_files: { quality: string; file_type: string; width: number | null; height: number | null; link: string }[];
 };
 
-async function pexelsSearch(query: string, perPage: number): Promise<StockVideo[]> {
+export async function pexelsSearch(query: string, perPage: number): Promise<StockVideo[]> {
   const u = `https://api.pexels.com/videos/search?query=${encodeURIComponent(query)}&orientation=portrait&size=medium&per_page=${perPage}`;
   const r = await fetch(u, { headers: { Authorization: process.env.PEXELS_API_KEY! } });
   if (!r.ok) throw new Error(`Pexels vidéos a répondu ${r.status}`);
@@ -63,7 +63,7 @@ type PixabayHit = {
   videos: Record<string, { url: string; width: number; height: number; size: number; thumbnail?: string }>;
 };
 
-async function pixabaySearch(query: string, perPage: number): Promise<StockVideo[]> {
+export async function pixabaySearch(query: string, perPage: number): Promise<StockVideo[]> {
   const u = `https://pixabay.com/api/videos/?key=${encodeURIComponent(process.env.PIXABAY_API_KEY!)}&q=${encodeURIComponent(query)}&per_page=${Math.max(3, perPage)}&safesearch=true`;
   const r = await fetch(u);
   if (!r.ok) throw new Error(`Pixabay a répondu ${r.status} : ${(await r.text()).slice(0, 120)}`);

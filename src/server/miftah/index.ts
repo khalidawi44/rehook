@@ -16,6 +16,7 @@ import { renderMedia, renderStill, selectComposition } from "@remotion/renderer"
 import { DATA_DIR, PUBLIC_DIR, RENDERS_DIR } from "../paths.js";
 import { FFMPEG, ffmpeg, mediaDuration } from "../media.js";
 import { getBundle } from "../recreate/render.js";
+import { pexelsSearch, pixabaySearch, type StockVideo } from "../recreate/stock.js";
 import { M_GAP, type MiftahProps, type MiftahSegment, type MiftahSound, type MiftahVisual } from "../../video/miftahTypes.js";
 import type { Word } from "../../video/types.js";
 
@@ -438,7 +439,7 @@ async function hasLiving(images: string[]): Promise<boolean | null> {
           role: "user",
           content: [
             ...images.map((f) => ({ type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: fs.readFileSync(f).toString("base64") } })),
-            { type: "text" as const, text: "Sur une de ces images, voit-on un être humain, un animal, un visage, une main ou une silhouette (même petite, même dessinée) ? Réponds seulement OUI ou NON." },
+            { type: "text" as const, text: "Sur une de ces images, voit-on un être humain, un animal, un visage, une main ou une silhouette (même petite, même dessinée), ou bien un logo, un filigrane ou un texte incrusté bien visible ? Réponds seulement OUI ou NON." },
           ],
         },
       ],
@@ -485,12 +486,31 @@ export async function commonsSearch(q: string): Promise<(NasaHit & { license: st
     if (!ii) continue;
     const em = ii.extmetadata ?? {};
     const lic = `${em.License?.value ?? ""} ${em.LicenseShortName?.value ?? ""}`;
-    if (!/(^|\s)(pd|cc0|public domain|domaine public)/i.test(lic)) continue;
+    // Règle de Fabrice (15/12/2026) : domaine public, CC0, ou CC BY / CC BY-SA avec l'auteur cité. Jamais NC (pas d'usage commercial) ni ND (pas de recadrage).
+    if (/\b(nc|nd)\b|non-?commercial|noderiv/i.test(lic)) continue;
+    if (!/(^|\s)(pd|cc0|public domain|domaine public|cc[- ]by)/i.test(lic)) continue;
     if (ii.size > 115 * 1024 * 1024) continue;
     const desc = `${p.title} ${(em.ImageDescription?.value ?? "").replace(/<[^>]+>/g, " ")} ${em.Categories?.value ?? ""}`;
-    out.push({ id: p.title, title: p.title.replace(/^File:/, "").replace(/\.[^.]+$/, ""), kind: "video", thumb: ii.thumburl ?? null, url: ii.url, living: LIVING.test(desc), license: (em.LicenseShortName?.value ?? "domaine public").replace(/<[^>]+>/g, ""), source: ii.descriptionurl ?? ii.url });
+    const author = (em.Artist?.value ?? "").replace(/<[^>]+>/g, "").trim().slice(0, 80);
+    const licName = (em.LicenseShortName?.value ?? "domaine public").replace(/<[^>]+>/g, "");
+    out.push({ id: p.title, title: p.title.replace(/^File:/, "").replace(/\.[^.]+$/, "") + (author && !/^pd|cc0|public/i.test(licName) ? `, auteur : ${author}` : ""), kind: "video", thumb: ii.thumburl ?? null, url: ii.url, living: LIVING.test(desc), license: licName, source: ii.descriptionurl ?? ii.url });
   }
   return out;
+}
+
+/** Toutes les vidéos libres : Pexels et Pixabay (si les clés sont dans .env, fichiers sans filigrane), NASA, Wikimedia Commons. Vidéos seulement. */
+export async function libresSearch(q: string): Promise<(NasaHit & { license: string; source: string })[]> {
+  const fromStock = (v: StockVideo, who: string) => {
+    const f = [...v.files].sort((a, b) => Math.abs(a.height - 1920) - Math.abs(b.height - 1920))[0];
+    return f ? { id: v.id, title: `${v.credit}`, kind: "video" as const, thumb: v.thumb || null, url: f.link, living: LIVING.test(v.url), license: `licence ${who}`, source: v.url } : null;
+  };
+  const [px, pb, na, co] = await Promise.all([
+    process.env.PEXELS_API_KEY ? pexelsSearch(q, 15).then((l) => l.map((v) => fromStock(v, "Pexels"))).catch(() => []) : Promise.resolve([]),
+    process.env.PIXABAY_API_KEY ? pixabaySearch(q, 15).then((l) => l.map((v) => fromStock(v, "Pixabay"))).catch(() => []) : Promise.resolve([]),
+    nasaSearch(q, "video").then((l) => l.map((h) => ({ ...h, license: "domaine public", source: h.url }))).catch(() => []),
+    commonsSearch(q).catch(() => []),
+  ]);
+  return [...px, ...pb, ...na, ...co].filter((x): x is NasaHit & { license: string; source: string } => !!x);
 }
 
 /** Résout la collection NASA vers un fichier jouable de taille raisonnable. */
@@ -525,6 +545,8 @@ async function visualFor(dir: string, rel: string, name: string, clip: { url: st
       ? c.title ?? path.basename(src)
       : /wikimedia\.org/.test(src)
         ? `${c.title ?? path.basename(src)} (Wikimedia Commons) : ${src}`
+        : /pexels|pixabay|vimeo/.test(src)
+          ? `${c.title ?? path.basename(src)}`
         : `${c.title ?? path.basename(src)} (NASA, domaine public) : ${src}`;
     // Règle de Fabrice (14/12/2026) : des vidéos, jamais d'images fixes.
     if (c.kind === "image") throw new Error("image fixe refusée : uniquement des vidéos");
@@ -552,8 +574,8 @@ async function visualFor(dir: string, rel: string, name: string, clip: { url: st
   try {
     if (clip) return await tryOne(clip);
     if (query.trim()) {
-      for (const kind of ["video", "commons"] as const) {
-        const hits = (kind === "commons" ? await commonsSearch(query).catch(() => []) : await nasaSearch(query, kind)).filter((h) => !h.living).map((h) => ({ ...h, kind: "video" as const, title: "license" in h ? `${h.title}, ${(h as { license: string }).license}` : h.title }));
+      for (const kind of ["libres"] as const) {
+        const hits = (await libresSearch(query)).filter((h) => !h.living).map((h) => ({ ...h, kind: "video" as const, title: `${h.title}, ${h.license} : ${h.source}` }));
         for (const h of hits.slice(0, 4)) {
           try {
             return await tryOne({ url: h.url, kind: "video", title: h.title }, true);
@@ -1061,7 +1083,7 @@ export function registerMiftah(app: Express) {
   });
   app.get("/api/miftah/commons", async (req, res) => {
     try {
-      res.json({ hits: await commonsSearch(String(req.query.q || "")) });
+      res.json({ hits: await libresSearch(String(req.query.q || "")), stock: { pexels: !!process.env.PEXELS_API_KEY, pixabay: !!process.env.PIXABAY_API_KEY } });
     } catch (e) {
       res.status(502).json({ error: (e as Error).message });
     }
