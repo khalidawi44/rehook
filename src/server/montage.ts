@@ -171,6 +171,8 @@ export type Clip = {
   erase?: string | null;
   /** Gomme par zones : chaque zone a son masque et sa période (secondes dans la vidéo source). */
   erases?: { mask: string; start: number; end: number }[];
+  /** Raccord avec le morceau suivant (fondu, glissé…). Absent : le réglage général du montage. type « none » : coupe franche. */
+  joinNext?: { type: string; durationS: number } | null;
 };
 /** Calque posé sur toute la vidéo : image (sticker, logo) ou vidéo incrustée (PiP). Positions et taille en fraction de l'image. */
 export type Overlay = { id: string; kind: "image" | "video"; file?: string; source?: ClipSource; x: number; y: number; w: number; start: number; end: number; opacity?: number; rotate?: number; mute?: boolean; shape?: "rect" | "circle" | "rounded"; /** Hauteur libre (fraction de la hauteur de l'image) : sans elle, les proportions d'origine sont gardées. */ h?: number; flipH?: boolean; flipV?: boolean; /** Fond de couleur derrière l'élément, avec une marge (fraction de sa largeur). */ bg?: { color: string; pad: number } | null; /** Contour de couleur (épaisseur en fraction de la largeur). */ border?: { color: string; size: number } | null; /** Rend transparente une couleur de l'image (fond uni). */ removeBg?: { color: string; tol: number } | null; };
@@ -192,6 +194,8 @@ export type MontageRequest = {
   cover?: { atS: number; title: string } | null;
   overlays?: Overlay[];
   padColor?: string;
+  /** Gommes qui traversent les morceaux : masque et période en temps du montage (s). */
+  erases?: { mask: string; start: number; end: number }[];
   /** Sons posés sur la piste son. */
   sounds?: SoundItem[];
   /** Sortie : vidéo MP4 (par défaut) ou seulement le son du montage, en MP3 ou en WAV. */
@@ -631,34 +635,46 @@ async function buildGraph(req: MontageRequest, files: string[], audios: boolean[
   });
 
   const n = req.clips.length;
-  const td = req.transition && req.transition.type !== "none" ? Math.min(1.5, Math.max(0.1, req.transition.durationS)) : 0;
-  const canXfade = td > 0 && n > 1 && lens.every((l) => l > td * 2 + 0.1);
-  let total = lens.reduce((a, b) => a + b, 0);
+  // Raccord de chaque jonction : celui du morceau (joinNext), sinon le réglage général. Un fondu trop long pour
+  // des morceaux courts devient une coupe franche.
+  const general = req.transition && req.transition.type !== "none" ? req.transition : null;
+  const joins = req.clips.slice(0, -1).map((c, i) => {
+    const j = c.joinNext === undefined || c.joinNext === null ? general : c.joinNext.type === "none" ? null : c.joinNext;
+    if (!j) return null;
+    const d = Math.min(1.5, Math.max(0.1, j.durationS));
+    return lens[i] > d * 2 + 0.1 && lens[i + 1] > d * 2 + 0.1 ? { type: j.type, d } : null;
+  });
+  let total = lens.reduce((a, b) => a + b, 0) - joins.reduce((a, j) => a + (j ? j.d : 0), 0);
   let vOut = "";
   let aOut = "";
-  if (canXfade) {
-    const type = req.transition!.type;
-    let vPrev = withVideo ? "[v0]" : "";
-    let aPrev = "[a0]";
-    let offset = 0;
-    for (let i = 1; i < n; i++) {
-      offset += lens[i - 1] - td;
-      if (withVideo) {
-        const vo = i === n - 1 ? "[vcat]" : `[vx${i}]`;
-        filters.push(`${vPrev}[v${i}]xfade=transition=${type}:duration=${td}:offset=${offset.toFixed(3)}${vo}`);
-        vPrev = vo;
-      }
-      const ao = i === n - 1 ? "[acat]" : `[ax${i}]`;
-      filters.push(`${aPrev}[a${i}]acrossfade=d=${td}${ao}`);
-      aPrev = ao;
-    }
-    total -= td * (n - 1);
-  } else if (n === 1) {
+  if (n === 1) {
     if (withVideo) filters.push("[v0]null[vcat]");
     filters.push("[a0]anull[acat]");
-  } else {
+  } else if (joins.every((j) => !j)) {
     if (withVideo) filters.push(`${req.clips.map((_, i) => `[v${i}]`).join("")}concat=n=${n}:v=1:a=0[vcat]`);
     filters.push(`${req.clips.map((_, i) => `[a${i}]`).join("")}concat=n=${n}:v=0:a=1[acat]`);
+  } else {
+    // Jonction par jonction : fondu (xfade + acrossfade) ou coupe franche (concat de deux).
+    let vPrev = "[v0]";
+    let aPrev = "[a0]";
+    let L = lens[0];
+    for (let i = 1; i < n; i++) {
+      const j = joins[i - 1];
+      const last = i === n - 1;
+      const vo = last ? "[vcat]" : `[vj${i}]`;
+      const ao = last ? "[acat]" : `[aj${i}]`;
+      if (j) {
+        if (withVideo) filters.push(`${vPrev}[v${i}]xfade=transition=${j.type}:duration=${j.d}:offset=${(L - j.d).toFixed(3)}${vo}`);
+        filters.push(`${aPrev}[a${i}]acrossfade=d=${j.d}${ao}`);
+        L += lens[i] - j.d;
+      } else {
+        if (withVideo) filters.push(`${vPrev}[v${i}]concat=n=2:v=1:a=0${vo}`);
+        filters.push(`${aPrev}[a${i}]concat=n=2:v=0:a=1${ao}`);
+        L += lens[i];
+      }
+      vPrev = vo;
+      aPrev = ao;
+    }
   }
   vOut = "[vcat]";
   aOut = "[acat]";
@@ -668,6 +684,19 @@ async function buildGraph(req: MontageRequest, files: string[], audios: boolean[
     if (fade > 0 && total > fade * 2) {
       filters.push(`[vcat]fade=t=in:st=0:d=${fade},fade=t=out:st=${(total - fade).toFixed(3)}:d=${fade}[vf]`);
       vOut = "[vf]";
+    }
+    // Gommes qui traversent les morceaux : appliquées sur la vidéo assemblée, sous les logos et textes.
+    const gParts: string[] = [];
+    for (const [k, z] of (req.erases ?? []).slice(0, 100).entries()) {
+      const a = Math.max(0, z.start);
+      const b = Math.min(total, z.end);
+      if (b <= a) continue;
+      const g = await eraseGraph(z.mask, W, H, `g${k}`, { a, b });
+      if (g) gParts.push(g);
+    }
+    if (gParts.length) {
+      filters.push(`${vOut}format=gbrp,${gParts.join(",")},format=yuv420p[vger]`);
+      vOut = "[vger]";
     }
     overlays.forEach((o, k) => {
       const idx = overlayIndex[k];

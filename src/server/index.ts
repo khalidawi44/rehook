@@ -551,6 +551,7 @@ const ClipSchema = z.object({
   mask: z.enum(["none", "circle", "rounded", "heart", "star", "diamond"]).optional(),
   erase: z.string().regex(/^m-[a-z0-9]{6,24}\.png$/).nullable().optional(),
   erases: z.array(z.object({ mask: z.string().regex(/^m-[a-z0-9]{6,24}\.png$/), start: z.number().min(0), end: z.number().min(0) })).max(200).optional(),
+  joinNext: z.object({ type: z.string().max(30), durationS: z.number().min(0).max(3) }).nullable().optional(),
 });
 const OverlaySchema = z.object({
   id: z.string().max(40),
@@ -628,6 +629,7 @@ const MontageSchema = z.object({
   overlays: z.array(OverlaySchema).max(40).optional(),
   padColor: z.string().max(9).optional(),
   outKind: z.enum(["video", "mp3", "wav"]).optional(),
+  erases: z.array(z.object({ mask: z.string().regex(/^m-[a-z0-9]{6,24}\.png$/), start: z.number().min(0), end: z.number().min(0) })).max(100).optional(),
   sounds: z
     .array(z.object({ id: z.string().max(40), file: z.string().max(200), start: z.number().min(0), inS: z.number().min(0), outS: z.number().min(0), volume: z.number().min(0).max(3).optional(), fadeInS: z.number().min(0).max(20).optional(), fadeOutS: z.number().min(0).max(20).optional() }))
     .max(100)

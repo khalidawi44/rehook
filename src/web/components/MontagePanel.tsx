@@ -36,7 +36,11 @@ type TClip = {
   speed: number;
   effects: ClipEffect[];
   smartCrop?: boolean;
+  /** Raccord avec le morceau suivant. Absent : le réglage général (onglet Export). */
+  joinNext?: { type: string; durationS: number } | null;
 } & Omit<ClipToolsValue, "speed" | "mute">;
+/** Gomme qui traverse les morceaux : masque peint et période en temps du montage. */
+type GErase = { id: string; mask: string; start: number; end: number };
 
 /** Son posé sur la piste son : un fichier de Mes musiques, placé à « start » sur la timeline, coupé de inS à outS. */
 type TSound = { id: string; file: string; name: string; url: string; durationS: number; start: number; inS: number; outS: number; volume: number; fadeInS: number; fadeOutS: number };
@@ -327,7 +331,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const [music, setMusic] = useState<MusicTrack[]>([]);
   const [musicSel, setMusicSel] = useState("");
   // Ce que l'utilisateur a cliqué en dernier (clip, texte, logo, zone de gomme, musique) : c'est lui que Suppr supprime.
-  const [picked, setPicked] = useState<{ kind: "clip" | "text" | "overlay" | "zone" | "music" | "sound"; id: string; n?: number; label: string } | null>(null);
+  const [picked, setPicked] = useState<{ kind: "clip" | "text" | "overlay" | "zone" | "gzone" | "music" | "sound"; id: string; n?: number; label: string } | null>(null);
   const [musicOpts, setMusicOpts] = useState({ volume: 0.2, startS: 0, fadeInS: 1, fadeOutS: 2, duck: true, lenS: 0 });
   // Piste son : sons posés librement sur la timeline (ils peuvent déborder d'un clip sur le suivant).
   const [sounds, setSounds] = useState<TSound[]>([]);
@@ -335,6 +339,12 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   soundsRef.current = sounds;
   const soundEls = useRef(new Map<string, HTMLAudioElement>());
   const [mergeBusy, setMergeBusy] = useState(false);
+  // Gommes qui traversent les morceaux (elles ne sont plus liées à une seule vidéo).
+  const [gErases, setGErases] = useState<GErase[]>([]);
+  const gErasesRef = useRef(gErases);
+  gErasesRef.current = gErases;
+  // Pendant qu'on étire une gomme de morceau au-delà de ce morceau, elle devient une gomme qui traverse : on retient laquelle.
+  const convertedZones = useRef(new Map<string, string>());
   const [mergePct, setMergePct] = useState(0);
   const [musicBusy, setMusicBusy] = useState(false);
   // Sous-titres
@@ -392,7 +402,17 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   }, [audioOnly]);
   const audioOnlyRef = useRef(audioOnly);
   audioOnlyRef.current = audioOnly;
-  const total = audioOnly ? Math.max(0.1, hasMusic ? musicLen : 0, soundsEnd) : Math.max(0, clips.reduce((a, c) => a + clipLen(c), 0) - td * Math.max(0, clips.length - 1));
+  /** Durée du fondu à la jonction entre le morceau i et le suivant (0 : coupe franche). Même règle qu'à l'export. */
+  const joinOf = (i: number, list = clips) => {
+    const c = list[i];
+    const j = c?.joinNext ? (c.joinNext.type === "none" ? null : c.joinNext) : transition.type !== "none" ? transition : null;
+    if (!j || !list[i + 1]) return null;
+    const d = Math.min(1.5, Math.max(0.1, j.durationS));
+    return clipLen(c) > d * 2 + 0.1 && clipLen(list[i + 1]) > d * 2 + 0.1 ? { type: j.type, d } : null;
+  };
+  const tdSum = clips.slice(0, -1).reduce((a, _, i) => a + (joinOf(i)?.d ?? 0), 0);
+  void td;
+  const total = audioOnly ? Math.max(0.1, hasMusic ? musicLen : 0, soundsEnd) : Math.max(0, clips.reduce((a, c) => a + clipLen(c), 0) - tdSum);
   // Valeurs lues par l'horloge de lecture (son seul) sans la relancer à chaque rendu.
   const live2 = useRef({ total, musicLen, startS: musicOpts.startS, volume: musicOpts.volume, hasMusic });
   live2.current = { total, musicLen, startS: musicOpts.startS, volume: musicOpts.volume, hasMusic };
@@ -572,7 +592,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   goToRef.current = goTo;
   const trackRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ kind: "scrub" } | { kind: "trim"; uid: string; edge: "in" | "out"; startX: number; inS: number; outS: number } | null>(null);
-  const timelineLen = total + td * Math.max(0, clips.length - 1);
+  const timelineLen = audioOnly ? total : total + tdSum;
   const xToTime = (clientX: number) => {
     const r = trackRef.current?.getBoundingClientRect();
     if (!r || !r.width) return 0;
@@ -623,6 +643,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      convertedZones.current.clear();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -726,6 +747,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     else if (picked.kind === "overlay") setOverlays((os) => os.filter((o) => o.id !== picked.id));
     else if (picked.kind === "music") setMusicSel("");
     else if (picked.kind === "sound") setSounds((ss) => ss.filter((x) => x.id !== picked.id));
+    else if (picked.kind === "gzone") setGErases((gs) => gs.filter((x) => x.id !== picked.id));
     else if (picked.kind === "zone") {
       const c = clips.find((x) => x.uid === picked.id);
       if (c) setZones(c, zonesOf(c).filter((_, m) => m !== picked.n));
@@ -771,7 +793,13 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       const copy = { ...o, id: uid(), start: o.end, end: o.end + len, full: false };
       setOverlays((os) => [...os, copy]);
       setPicked({ ...picked, id: copy.id });
-    } else return notify("Cet élément ne se duplique pas (musique de fond, zone de gomme).");
+    } else if (picked.kind === "gzone") {
+      const g = gErases.find((y) => y.id === picked.id);
+      if (!g) return;
+      const copy = { ...g, id: uid(), start: g.end, end: g.end + (g.end - g.start) };
+      setGErases((gs) => [...gs, copy]);
+      setPicked({ ...picked, id: copy.id });
+    } else return notify("Cet élément ne se duplique pas (musique de fond, gomme d'un seul morceau : étire-la d'abord au-delà du morceau).");
     notify(`Dupliqué : ${picked.label}. La copie est juste après.`);
   };
   /** Ajoute un son de Mes musiques sur la piste son, à l'instant donné (par défaut : la barre rouge). */
@@ -794,13 +822,14 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   };
 
   // ---- Annuler / rétablir et sauvegarde automatique ----------------------------
-  const snapshot = () => JSON.stringify({ clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor, sounds });
+  const snapshot = () => JSON.stringify({ clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor, sounds, gErases });
   const restore = (json: string) => {
     restoringRef.current = true;
     try {
       const st = JSON.parse(json) as { clips: TClip[]; cues: Cue[]; texts: TextItem[]; style: SubtitleStyle; out: { w: number; h: number }; fit: "cover" | "contain"; transition: { type: string; durationS: number }; fade: number; musicSel: string; musicOpts: typeof musicOpts; name: string; cover: typeof cover; overlays?: Overlay[]; padColor?: string };
       setOverlays(st.overlays ?? []);
       setSounds((st as { sounds?: TSound[] }).sounds ?? []);
+      setGErases((st as { gErases?: GErase[] }).gErases ?? []);
       setPadColor(st.padColor ?? "#000000");
       setClips(st.clips ?? []);
       setCues(st.cues ?? []);
@@ -837,7 +866,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     }, 500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor, sounds]);
+  }, [clips, cues, texts, style, out, autoOut, fit, transition, fade, musicSel, musicOpts, name, cover, overlays, padColor, sounds, gErases]);
   const undo = () => {
     const h = historyRef.current;
     // Un changement fait il y a moins d'une demi-seconde n'est pas encore dans l'historique : on l'y met d'abord,
@@ -996,6 +1025,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       mask: c.mask ?? "none",
       erase: c.erase ?? null,
       erases: c.erases ?? [],
+      joinNext: c.joinNext ?? null,
     })),
     width: out.w,
     height: out.h,
@@ -1009,6 +1039,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
     overlays,
     padColor,
     outKind,
+    erases: gErases.map((g) => ({ mask: g.mask, start: Math.round(g.start * 1000) / 1000, end: Math.round(g.end * 1000) / 1000 })),
     sounds: sounds.map((x) => ({ id: x.id, file: x.file, start: x.start, inS: x.inS, outS: x.outS, volume: x.volume, fadeInS: x.fadeInS, fadeOutS: x.fadeOutS })),
   });
 
@@ -1155,7 +1186,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       const nm = `fusion ${a.name.slice(0, 25)} + ${b.name.slice(0, 25)}`;
       setMergePct(0);
       notify(`Fusion lancée (${fmtDuration(clipLen(a) + clipLen(b))} de vidéo). Le pourcentage s'affiche sur le bouton, tu peux continuer à travailler.`);
-      const job = await api.startMerge({ ...full, clips: full.clips.slice(i, i + 2), transition: null, outKind: "video" }, nm);
+      const job = await api.startMerge({ ...full, clips: full.clips.slice(i, i + 2), erases: [], sounds: [], outKind: "video" }, nm);
       let st = await api.mergeStatus(job.id);
       while (st.status === "running") {
         setMergePct(st.progress);
@@ -1164,7 +1195,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       }
       if (st.status === "error" || !st.capture) throw new Error("Fusion impossible : " + (st.error ?? "erreur"));
       const cap = st.capture;
-      const c: TClip = { uid: uid(), source: { kind: "capture", id: cap.id }, name: cap.name, url: cap.url, durationS: cap.durationS, inS: 0, outS: cap.durationS, mute: false, volume: 1, speed: 1, effects: [] };
+      const c: TClip = { uid: uid(), source: { kind: "capture", id: cap.id }, name: cap.name, url: cap.url, durationS: cap.durationS, inS: 0, outS: cap.durationS, mute: false, volume: 1, speed: 1, effects: [], joinNext: b.joinNext };
       setClips((cs) => {
         const k = cs.findIndex((x) => x.uid === a.uid);
         return k >= 0 && cs[k + 1]?.uid === b.uid ? [...cs.slice(0, k), c, ...cs.slice(k + 2)] : [...cs, c];
@@ -1224,7 +1255,12 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   const liveZones = useCallback((): LiveZone[] => {
     const loc = locate(headRef.current);
     const c = loc ? clipsRef.current[loc.index] : null;
-    return c && !erasing ? zonesOf(c) : [];
+    if (!c || !loc || erasing) return [];
+    // Gommes qui traversent : ramenées au temps de la vidéo du morceau affiché.
+    const g = gErasesRef.current
+      .map((z) => ({ mask: z.mask, start: c.inS + (z.start - loc.start) * c.speed, end: c.inS + (z.end - loc.start) * c.speed }))
+      .filter((z) => z.end > c.inS && z.start < c.outS);
+    return [...zonesOf(c), ...g];
   }, [erasing]);
   const showErase = async (mask: string) => {
     const v = videoRef.current;
@@ -1372,15 +1408,42 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
           color: "bg-red-400",
           start: cs + (z.start - c.inS) / c.speed,
           end: cs + (z.end - c.inS) / c.speed,
-          min: cs,
-          max: cs + clipLen(c),
+          min: 0,
+          max: total,
           active: picked?.kind === "zone" && picked.id === c.uid && picked.n === n,
-          // La zone reste dans son morceau : ses bornes sont ramenées au temps de la vidéo source.
-          set: (a, b) => setZones(c, zones.map((x, m) => (m === n ? { ...x, start: c.inS + (a - cs) * c.speed, end: c.inS + (b - cs) * c.speed } : x))),
+          // Dans son morceau : bornes en temps de la vidéo source. Étirée ou glissée au-delà du morceau : elle devient
+          // une gomme qui traverse les morceaux (même masque), en temps du montage.
+          set: (a, b) => {
+            const key = `${c.uid}:${n}`;
+            const gid = convertedZones.current.get(key);
+            if (gid) return setGErases((gs) => gs.map((g) => (g.id === gid ? { ...g, start: a, end: b } : g)));
+            if (a < cs - 0.01 || b > cs + clipLen(c) + 0.01) {
+              const id = uid();
+              convertedZones.current.set(key, id);
+              setGErases((gs) => [...gs, { id, mask: zones[n].mask, start: a, end: b }]);
+              setZones(c, zones.filter((_, m) => m !== n));
+              setPicked({ kind: "gzone", id, label: "la gomme qui traverse les morceaux" });
+              notify("La gomme déborde du morceau : elle traverse maintenant les morceaux (même zone effacée).");
+              return;
+            }
+            setZones(c, zones.map((x, m) => (m === n ? { ...x, start: c.inS + (a - cs) * c.speed, end: c.inS + (b - cs) * c.speed } : x)));
+          },
           pick: () => { setSel(c.uid); setTool("clip"); setPicked({ kind: "zone", id: c.uid, n, label: `la zone de gomme ${n + 1}` }); },
         }),
       );
     });
+    gErases.forEach((g, n) =>
+      out.push({
+        key: `G${g.id}`,
+        label: `🧽 Gomme ↔ ${n + 1}`,
+        color: "bg-red-500",
+        start: g.start,
+        end: g.end,
+        active: picked?.kind === "gzone" && picked.id === g.id,
+        set: (a, b) => setGErases((gs) => gs.map((x) => (x.id === g.id ? { ...x, start: a, end: b } : x))),
+        pick: () => setPicked({ kind: "gzone", id: g.id, label: `la gomme ↔ ${n + 1} (traverse les morceaux)` }),
+      }),
+    );
     for (const x of sounds) {
       const s0 = x.start;
       const len0 = x.outS - x.inS;
@@ -1862,6 +1925,26 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                       <button onClick={() => move(-1)} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">◀ Avant</button>
                       <button onClick={() => move(1)} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">Après ▶</button>
                       <button onClick={duplicate} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">Dupliquer</button>
+                      {clips.findIndex((c) => c.uid === selected.uid) < clips.length - 1 ? (
+                        <div className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-zinc-700 p-2 text-xs">
+                          <span className="font-medium">⋈ Raccord avec le morceau suivant :</span>
+                          <select
+                            value={selected.joinNext ? selected.joinNext.type : "general"}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              update(selected.uid, { joinNext: v === "general" ? null : { type: v, durationS: selected.joinNext?.durationS ?? (transition.type !== "none" ? transition.durationS : 0.6) } });
+                            }}
+                            className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1"
+                          >
+                            <option value="general">Comme le réglage général ({TRANSITIONS.find(([k]) => k === transition.type)?.[1] ?? "Coupe franche"})</option>
+                            {TRANSITIONS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                          </select>
+                          {selected.joinNext && selected.joinNext.type !== "none" ? (
+                            <label className="flex items-center gap-1">Durée <input type="number" step="0.1" min={0.1} max={1.5} value={selected.joinNext.durationS} onChange={(e) => update(selected.uid, { joinNext: { ...selected.joinNext!, durationS: Math.max(0.1, Math.min(1.5, Number(e.target.value))) } })} className="w-16 rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5" /> s</label>
+                          ) : null}
+                          <span className="text-zinc-500">Les deux vidéos se mêlent à la jonction. Visible à l'export (l'aperçu enchaîne sans fondu).</span>
+                        </div>
+                      ) : null}
                       <button onClick={() => { if (!selected) return; setClips((cs) => cs.filter((c) => c.uid !== selected.uid)); setSel(null); setPicked(null); notify("Morceau supprimé. Ctrl+Z pour annuler."); }} className="rounded-lg border border-red-900 px-2 py-1 text-xs text-red-300 hover:bg-red-950">Supprimer ce morceau</button>
                     </div>
                     <div className="space-y-2">
@@ -2294,6 +2377,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
             <span className="flex flex-wrap items-center gap-1 rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-200">
               Sélection : {picked.label}
               {picked.kind !== "zone" && picked.kind !== "music" ? <button onClick={duplicatePicked} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700" title="Ctrl+D">⧉ Dupliquer</button> : null}
+              {picked.kind === "zone" ? <span className="text-zinc-400">Étire-la ou glisse-la au-delà du morceau : elle traverse les morceaux suivants.</span> : null}
               {picked.kind === "sound" ? <button onClick={splitAtHead} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700" title="S">✂ Couper ici</button> : null}
               {picked.kind === "clip" && clips.findIndex((c) => c.uid === picked.id) < clips.length - 1 ? <button onClick={mergeWithNext} disabled={mergeBusy} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700 disabled:opacity-50">{mergeBusy ? `Fusion ${Math.round(mergePct * 100)} %` : "🔗 Fusionner avec le suivant"}</button> : null}
               {picked.kind === "clip" ? <button onClick={() => { const c = clips.find((x) => x.uid === picked.id); if (c) detachAudio(c); }} disabled={musicBusy} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700 disabled:opacity-50">🔊 Détacher le son</button> : null}
@@ -2367,6 +2451,15 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                 ) : null}
                 <div className="relative truncate font-medium drop-shadow">{c.name}</div>
                 <div className="relative truncate text-[10px] opacity-90 drop-shadow">{fmtS(c.inS)} → {fmtS(c.outS)} {c.speed !== 1 ? `· x${c.speed}` : ""} {c.mute ? "· 🔇" : ""} {c.effects.length ? `· ${c.effects.length} effet(s)` : ""}</div>
+                {i < clips.length - 1 ? (
+                  <button
+                    onPointerDown={(e) => { e.stopPropagation(); setSel(c.uid); setTool("clip"); setPicked({ kind: "clip", id: c.uid, label: `le morceau « ${c.name.slice(0, 30)} »` }); }}
+                    title="Raccord avec le morceau suivant : clique pour choisir un fondu (outil Clip)"
+                    className="absolute bottom-1 right-3 z-20 rounded bg-black/70 px-1 text-[10px] text-white hover:bg-black"
+                  >
+                    {joinOf(i) ? `⋈ ${TRANSITIONS.find(([k]) => k === joinOf(i)!.type)?.[1] ?? "fondu"}` : "| coupe"}
+                  </button>
+                ) : null}
                 <div onPointerDown={(e) => startTrim(e, c, "in")} className="absolute left-0 top-0 h-full w-2 cursor-ew-resize bg-white/20 hover:bg-green-400/70" title="Tirer pour couper le début" />
                 <div onPointerDown={(e) => startTrim(e, c, "out")} className="absolute right-0 top-0 h-full w-2 cursor-ew-resize bg-white/20 hover:bg-green-400/70" title="Tirer pour couper la fin" />
               </div>
