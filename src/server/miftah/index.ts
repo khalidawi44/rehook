@@ -896,6 +896,8 @@ async function run(job: MiftahJob) {
     inputProps: props,
     browserExecutable,
     chromiumOptions: { gl: "angle" },
+    // Plusieurs vidéos à l'écran (plans sur les mots) : on borne la mémoire des images extraites.
+    offthreadVideoCacheSizeInBytes: Number(process.env.MIFTAH_VIDEO_CACHE_MB || 700) * 1024 * 1024,
     concurrency: process.env.REMOTION_CONCURRENCY ? Number(process.env.REMOTION_CONCURRENCY) : undefined,
     onProgress: ({ progress }) => {
       const p = 0.6 + progress * 0.36;
