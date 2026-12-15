@@ -12,6 +12,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { DATA_DIR, RENDERS_DIR } from "../paths.js";
 import { miftahEvents, miftahJobs, type MiftahJob } from "./index.js";
 import { browserCollectAccount, browserCollectHashtag } from "../providers/tiktok-browser.js";
+import { fetchTikTokProfile } from "../providers/tiktok-page.js";
 import { openLoginWindow, publishTo, sessionStatus, type Platform } from "./publier.js";
 
 const DIR = path.join(DATA_DIR, "miftah", "equipe");
@@ -246,7 +247,9 @@ export function bestHours() {
 async function runStats() {
   const vids = await browserCollectAccount(st.settings.handle, 60, (l) => journal("Analyste", l));
   const videos: VideoStat[] = vids.map((v) => ({ id: v.externalId, url: v.url, caption: v.caption.slice(0, 160), postedAt: v.postedAt ?? null, ...v.stats, at: Date.now() }));
-  const followers = vids[0]?.account.followers ?? null;
+  let followers = vids[0]?.account.followers ?? null;
+  // Les abonnés se lisent aussi sur la page publique du profil, sans navigateur.
+  if (followers == null) followers = await fetchTikTokProfile(st.settings.handle).then((p) => p.followers).catch(() => null);
   st.stats.unshift({ at: Date.now(), followers, videos });
   st.stats = st.stats.slice(0, 120);
   st.lastRun.stats = Date.now();
@@ -280,11 +283,20 @@ async function runVeille() {
   const all: { tag: string; views: number; dur: number | null; caption: string; tags: string[]; url: string }[] = [];
   for (const t of VEILLE_TAGS) {
     try {
-      const v = await browserCollectHashtag(t, 25, () => {});
+      const v = await browserCollectHashtag(t, 25, (l) => {
+        if (/listes vides|indisponible|renvoyé/.test(l)) journal("Veilleur", `#${t} : ${l}`);
+      });
+      journal("Veilleur", `#${t} : ${v.length} vidéo(s).`);
       for (const x of v) all.push({ tag: t, views: x.stats.views, dur: x.durationS ?? null, caption: x.caption.slice(0, 100), tags: x.hashtags, url: x.url });
     } catch (e) {
       journal("Veilleur", `#${t} : ${(e as Error).message.slice(0, 120)}`);
     }
+  }
+  if (!all.length) {
+    journal("Veilleur", "0 vidéo lue : TikTok n'a rien servi au navigateur. Vérifie « Connecter mes comptes » (TikTok connecté, pas de puzzle à l'écran), puis relance.");
+    st.lastRun.veille = Date.now();
+    save();
+    return;
   }
   const recent = all.sort((a, b) => b.views - a.views);
   const tags = new Map<string, number>();

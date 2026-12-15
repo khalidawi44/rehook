@@ -50,21 +50,40 @@ async function collectFromPages(
   perPage: number,
   log: Logger,
 ): Promise<CollectedVideo[]> {
-  const chromium = await loadPlaywright();
-  const executablePath = process.env.PLAYWRIGHT_EXECUTABLE || undefined;
-  const browser = await chromium.launch({ executablePath, args: ["--no-sandbox"] });
+  // D'abord le navigateur connecté (profil de « Connecter mes comptes ») : TikTok y sert les listes de vidéos.
+  // Sinon un Chromium anonyme, à qui TikTok renvoie souvent des listes vides.
+  let page!: import("playwright").Page;
+  let browser: import("playwright").Browser | null = null;
+  let logged = false;
+  try {
+    const { loggedPage } = await import("../miftah/publier.js");
+    const lp = await loggedPage();
+    if (lp) {
+      page = lp;
+      logged = true;
+    }
+  } catch (e) {
+    log(`navigateur connecté indisponible : ${(e as Error).message.slice(0, 140)}`);
+  }
+  if (!logged) {
+    const chromium = await loadPlaywright();
+    const executablePath = process.env.PLAYWRIGHT_EXECUTABLE || undefined;
+    browser = await chromium.launch({ executablePath, args: ["--no-sandbox"] });
+    const ctx = await browser.newContext({ userAgent: BROWSER_UA, viewport: { width: 1280, height: 900 }, locale: "fr-FR" });
+    page = await ctx.newPage();
+  }
   const out: CollectedVideo[] = [];
   try {
-    const ctx = await browser.newContext({ userAgent: BROWSER_UA, viewport: { width: 1280, height: 900 }, locale: "fr-FR" });
-    const page = await ctx.newPage();
     for (const target of urls) {
       const items = new Map<string, CollectedVideo>();
+      let emptyLists = 0;
       const handler = async (resp: { url(): string; json(): Promise<unknown> }) => {
         const u = resp.url();
         if (!(ACCEPT[target.source] ?? ACCEPT.explore).test(u)) return;
         try {
           const j = (await resp.json()) as { itemList?: unknown[]; data?: { item?: unknown }[] };
           const list = j.itemList ?? (j.data ?? []).map((d) => d.item).filter(Boolean) ?? [];
+          if (!list.length) emptyLists++;
           for (const it of list as Parameters<typeof itemToVideo>[0][]) {
             const v = itemToVideo(it, target.source, target.handleHint);
             if (!v) continue;
@@ -75,6 +94,7 @@ async function collectFromPages(
           }
         } catch {
           // réponse vide ou non JSON : TikTok a bloqué cette requête
+          emptyLists++;
         }
       };
       page.on("response", handler);
@@ -124,11 +144,18 @@ async function collectFromPages(
           log(`navigateur : lecture des liens de ${target.url} : ${(e as Error).message}`);
         }
       }
-      log(`navigateur : ${target.url} : ${items.size} vidéo(s)`);
+      log(`navigateur${logged ? " connecté" : " anonyme"} : ${target.url} : ${items.size} vidéo(s)`);
+      if (!items.size && emptyLists)
+        log(
+          logged
+            ? `navigateur : TikTok a répondu par des listes vides même connecté (${emptyLists}). Ouvre « Connecter mes comptes » et vérifie que TikTok n'affiche pas une vérification (puzzle).`
+            : `navigateur : TikTok a répondu par des listes vides (${emptyLists}) car le navigateur n'est pas connecté. Clique « Connecter mes comptes » dans l'onglet Équipe et connecte-toi à TikTok.`,
+        );
       out.push(...[...items.values()].slice(0, perPage));
     }
   } finally {
-    await browser.close();
+    if (browser) await browser.close();
+    else await page.close().catch(() => {});
   }
   return out;
 }

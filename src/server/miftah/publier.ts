@@ -34,6 +34,19 @@ function closeLater(ms = 10 * 60_000) {
   closer.unref();
 }
 
+/**
+ * Onglet du navigateur connecté (même profil que la publication), pour lire TikTok comme Fabrice le voit.
+ * TikTok renvoie des listes vides à un navigateur anonyme piloté : sans ce profil, la veille et les chiffres restent à 0.
+ * Rend null si personne ne s'est encore connecté.
+ */
+export async function loggedPage(): Promise<Page | null> {
+  if (!ctx && !fs.existsSync(path.join(PROFILE, "Default"))) return null;
+  const wasOpen = !!ctx;
+  const c = await context(false);
+  if (!wasOpen) closeLater();
+  return c.newPage();
+}
+
 /** Ouvre les trois pages de connexion. Fabrice se connecte à la main, la session est gardée. */
 export async function openLoginWindow() {
   const c = await context(true);

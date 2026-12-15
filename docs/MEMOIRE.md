@@ -176,3 +176,7 @@ Côté code :
 - ina.fr n'est pas une source libre (archives sous droits, licence payante) : pas utilisé.
 - Pexels et Pixabay demandent une clé gratuite (compte à créer par Fabrice) : PEXELS_API_KEY et PIXABAY_API_KEY dans E:\REHOOK\.env.
 - La voix arabe clonée répétait « wa sallam » : générateur avec contrôle faster-whisper (jusqu'à 6 essais).
+
+## 15/12/2026 : veille et chiffres TikTok à 0
+- Fait vérifié : TikTok répond 200 mais avec des listes vides (`/api/post/item_list` corps vide) à un Chromium anonyme piloté, même sur des comptes publics (@miftahcoran, @ign, #gta6…). La page publique HTML donne seulement abonnés / j'aime / nombre de vidéos (15/12 : 3 abonnés, 122 j'aime, 12 vidéos).
+- Correction : la collecte TikTok (veilleur, analyste, collecteur général) passe d'abord par le navigateur connecté (`data/navigateur-publication`, `loggedPage()` dans publier.ts), puis par le Chromium anonyme en secours. Les abonnés viennent aussi de `fetchTikTokProfile`. Le journal dit « navigateur connecté / anonyme » et explique les listes vides.
