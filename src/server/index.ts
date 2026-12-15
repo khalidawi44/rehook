@@ -1,4 +1,5 @@
 // API Rehook + fichiers statiques (interface compilée, miniatures, rendus).
+import { miftahOutFile } from "./miftah-out.js";
 import { inActiveChannel, retagChannel, tagItem, tagLegacy, type ScopeKind } from "./scope.js";
 import { appendSound, beginSound, finishSound, recoverSounds, saveSoundCover } from "./sounds.js";
 import "./env.js";
@@ -944,6 +945,12 @@ app.post(
 
 app.use("/covers", express.static(COVERS_DIR, { maxAge: "7d" }));
 app.use("/renders", express.static(RENDERS_DIR, { acceptRanges: true }));
+// Exports du compte Miftâh rangés à la racine du dossier Miftâh du PC (seulement les fichiers de la racine).
+app.get("/miftah-out/:file", (req, res) => {
+  const f = miftahOutFile(String(req.params.file));
+  if (!f) return void res.status(404).end();
+  res.sendFile(f, { acceptRanges: true });
+});
 app.use("/public", express.static(PUBLIC_DIR));
 
 const dist = path.join(ROOT, "dist");

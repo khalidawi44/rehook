@@ -2,6 +2,7 @@
 // recréations) avec coupes, effets par clip, transitions, musique, sous-titres
 // incrustés et textes, puis exporte en MP4 via ffmpeg. Les exports tournent en
 // arrière-plan et se suivent par identifiant.
+import { isMiftahChannel, moveToMiftah } from "./miftah-out.js";
 import { activeChannel, inActiveChannel, tagItem, untagItem } from "./scope.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -205,7 +206,24 @@ export type MontageJob = {
   durationS: number;
   coverUrl?: string | null;
   kind?: "video" | "mp3" | "wav";
+  /** Compte Miftâh : le fichier final est rangé à la racine du dossier Miftâh du PC. */
+  miftah?: boolean;
 };
+
+/** Fin d'un export : pour le compte Miftâh, le fichier part à la racine du dossier Miftâh (avec sa couverture). */
+function finish(job: MontageJob, out: string, suffix = "") {
+  job.output = out;
+  job.url = `/renders/${path.basename(out)}`;
+  if (!job.miftah) return;
+  const moved = moveToMiftah(out, job.name + suffix);
+  if (!moved) return;
+  job.output = moved.output;
+  job.url = moved.url;
+  if (job.coverUrl?.startsWith("/renders/")) {
+    const c = moveToMiftah(path.join(RENDERS_DIR, path.basename(job.coverUrl)), job.name + suffix + "-couverture");
+    if (c) job.coverUrl = c.url;
+  }
+}
 
 const jobs = new Map<string, MontageJob>();
 
@@ -787,6 +805,7 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
   if (!req.clips.length && !(req.outKind && req.outKind !== "video" && req.music)) throw new Error("Aucun clip");
   const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   const job: MontageJob = { id, name: req.name?.trim() || `montage-${id}`, status: "running", progress: 0, output: null, url: null, error: null, createdAt: Math.floor(Date.now() / 1000), durationS: 0 };
+  job.miftah = isMiftahChannel();
   jobs.set(id, job);
   tagItem("montage", id);
 
@@ -801,8 +820,7 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
         job.durationS = await renderMusicOnly(req, outName, (p) => (job.progress = p));
         const out = path.join(RENDERS_DIR, outName);
         job.durationS = (await mediaDuration(out)) ?? job.durationS;
-        job.output = out;
-        job.url = `/renders/${outName}`;
+        finish(job, out);
         job.progress = 1;
         job.status = "done";
         return;
@@ -814,8 +832,7 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
       await runFfmpeg([...g.args, "-filter_complex", g.filters.join(";"), "-map", g.aOut, "-vn", ...codec, "-t", g.total.toFixed(3), outName], RENDERS_DIR, g.total, (p) => (job.progress = p));
       const out = path.join(RENDERS_DIR, outName);
       job.durationS = (await mediaDuration(out)) ?? g.total;
-      job.output = out;
-      job.url = `/renders/${outName}`;
+      finish(job, out);
       job.progress = 1;
       job.status = "done";
     })().catch((e) => {
@@ -859,8 +876,6 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
     }
     const out = path.join(RENDERS_DIR, outName);
     job.durationS = (await mediaDuration(out)) ?? g.total;
-    job.output = out;
-    job.url = `/renders/${outName}`;
     if (req.cover) {
       try {
         const coverName = `montage-${id}-cover.jpg`;
@@ -870,6 +885,7 @@ export async function startMontage(req: MontageRequest): Promise<MontageJob> {
         console.warn("[rehook] couverture :", (e as Error).message);
       }
     }
+    finish(job, out, `-${W}x${H}`);
     job.progress = 1;
     job.status = "done";
   })().catch((e) => {
@@ -902,7 +918,7 @@ export async function startMontageFormats(req: MontageRequest, formats: OutForma
   const extra = formats.map((f) => ({ ...f, w: even(f.w), h: even(f.h) })).filter((f) => f.w !== W0 || f.h !== H0).slice(0, 8);
   const pending = extra.map((f) => {
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-    const job: MontageJob = { id, name: `${master.name} · ${f.label}`, status: "running", progress: 0, output: null, url: null, error: null, createdAt: Math.floor(Date.now() / 1000), durationS: 0 };
+    const job: MontageJob = { id, name: `${master.name} · ${f.label}`, status: "running", progress: 0, output: null, url: null, error: null, createdAt: Math.floor(Date.now() / 1000), durationS: 0, miftah: master.miftah };
     jobs.set(id, job);
     tagItem("montage", id);
     return { f, job };
@@ -918,14 +934,13 @@ export async function startMontageFormats(req: MontageRequest, formats: OutForma
       try {
         const outName = `montage-${job.id}.mp4`;
         await runFfmpeg(
-          ["-hide_banner", "-loglevel", "error", "-y", "-i", path.basename(master.output), "-filter_complex", convertGraph(f.w, f.h, mode), "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", outName],
+          ["-hide_banner", "-loglevel", "error", "-y", "-i", master.output, "-filter_complex", convertGraph(f.w, f.h, mode), "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", outName],
           RENDERS_DIR,
           master.durationS || 1,
           (p) => (job.progress = p),
         );
-        job.output = path.join(RENDERS_DIR, outName);
-        job.url = `/renders/${outName}`;
-        job.durationS = (await mediaDuration(job.output)) ?? master.durationS;
+        job.durationS = (await mediaDuration(path.join(RENDERS_DIR, outName))) ?? master.durationS;
+        finish(job, path.join(RENDERS_DIR, outName), `-${f.w}x${f.h}`);
         job.progress = 1;
         job.status = "done";
       } catch (e) {
