@@ -23,6 +23,7 @@ Rehook est un outil personnel de veille TikTok, de recréation (Remotion) et de 
 « Sois logique, construis à chaque fois pour me faciliter. » Pour tout outil du Montage ou de l'interface, prévoir sans attendre qu'il le demande : une sélection visible de ce qui est cliqué, Suppr qui supprime seulement cet élément, le glisser pour déplacer, les bords pour étirer, Ctrl+Z pour annuler, un nom lisible sur chaque élément, et le même geste partout pour la même action.
 
 ## Studio Miftâh : obligations en dur (Fabrice, 14/12/2026)
+- RÈGLE N° 1 (Fabrice, 17/12/2026) : on voit à l'écran exactement ce que dit le narrateur, au moment où il le dit (« le Nil » = le Nil reconnaissable, jamais un plan d'ambiance, sombre ou d'un autre lieu). Avant de livrer : planche phrase par phrase (phrase + image à cet instant) vérifiée ; si aucune vidéo libre ne montre la chose, changer la phrase ou la vidéo. Sinon la vidéo n'est pas publiable.
 - Uniquement des vidéos dans les vidéos Miftâh, jamais d'images fixes (le serveur refuse `kind: "image"` et la recherche automatique ne prend que des vidéos). Ne jamais réintroduire de photo, même en secours.
 - Jamais « mon enfant », « mon petit » ni apostrophe de ce genre dans la narration ni dans le brouillon généré.
 - Voix naturelle (Rémy, sans effet) ou voix importée ; plus jamais Yves.
