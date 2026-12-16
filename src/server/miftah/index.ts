@@ -33,7 +33,7 @@ const MIFTAH_DIR = process.env.MIFTAH_DIR || (process.platform === "win32" && fs
 export const HADITH = {
   text: "Celui qui indique un bien a la même récompense que celui qui le fait.",
   ref: "Rapporté par Muslim (1893)",
-  spoken: "Partage cette vidéo. Le Prophète ﷺ a dit : celui qui indique un bien a la même récompense que celui qui le fait.",
+  spoken: "Le Prophète ﷺ a dit : celui qui indique un bien a la même récompense que celui qui le fait.",
 };
 export const RECITERS: Record<string, string> = {
   Hani_Rifai_192kbps: "Hani Ar-Rifai",
@@ -808,8 +808,8 @@ async function run(job: MiftahJob) {
   const intro = req.verseIntro.trim() ? await say(req.verseIntro, "voix-verset", "verset") : null;
   const qv = await say(req.question, "voix-question", "question");
   const hv = await say(HADITH.spoken, "voix-hadith", "hadith");
-  const nv = req.next.trim() ? await say(`Prochain épisode : ${req.next}. Abonne-toi, et aime la vidéo si elle t'a fait du bien.`, "voix-suite", "suite") : null;
-  const sv = await say("Apprends l'arabe du Coran, gratuitement, sur Miftâh.", "voix-site", "site");
+  const nv = req.next.trim() ? await say(`Prochain épisode : ${req.next}.`, "voix-suite", "suite") : null;
+  const sv = await say("Application Miftâh : apprends l'arabe du Coran, gratuitement.", "voix-site", "site");
 
   step("Images NASA (domaine public)", 0.32);
   const visuals: MiftahVisual[] = [];
@@ -861,10 +861,11 @@ async function run(job: MiftahJob) {
     ref: verse.ref,
     reciter: RECITERS[req.reciter] ?? req.reciter,
   });
-  segs.push({ kind: "question", durationS: qv.durationS + 1.6, text: stripMarks(req.question), audio: relOf(qv.file), words: [], visual: at(1) });
+  // Fin (règle de Fabrice, 16/12/2026) : le hadith du partage, puis la question, puis l'épisode suivant et le rideau. Jamais « partage » ni « j'aime » à l'écran.
   segs.push({ kind: "hadith", durationS: hv.durationS + 0.8, text: HADITH.text, onScreen: `« ${HADITH.text} »`, ref: HADITH.ref, audio: relOf(hv.file), words: [], visual: at(2) });
+  segs.push({ kind: "question", durationS: qv.durationS + 1.6, text: stripMarks(req.question), audio: relOf(qv.file), words: [], visual: at(1) });
   if (nv) segs.push({ kind: "next", durationS: nv.durationS + 0.6, text: req.next, onScreen: req.next, audio: relOf(nv.file), words: [], visual: at(3) });
-  segs.push({ kind: "site", durationS: sv.durationS + 1.8, text: "Apprends l'arabe du Coran, gratuitement", audio: relOf(sv.file), words: [], visual: at(0) });
+  segs.push({ kind: "site", durationS: sv.durationS + 1.8, text: "Application Miftâh", audio: relOf(sv.file), words: [], visual: at(0) });
 
   // Sons : boum à l'ouverture, nappe grave sous la narration, rien pendant le verset, boum sur la fin.
   step("Bruitages graves", 0.55);
