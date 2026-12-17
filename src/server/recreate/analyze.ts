@@ -69,7 +69,28 @@ async function whisper(audioFile: string, language: string | undefined, log: (l:
 /** Dernière raison d'échec par vidéo, pour la dire à l'écran. */
 export const lastSourceError = new Map<number, string>();
 
-export async function ensureSourceFile(video: VideoRow, log: (l: string) => void = () => {}): Promise<string | null> {
+/** Téléchargements en cours : une seule fois par vidéo, avec l'avancement (aperçu, miniatures et onde demandaient chacun le leur). */
+const sourceJobs = new Map<number, Promise<string | null>>();
+export const sourcePct = new Map<number, number>();
+export function sourceState(video: VideoRow): { ready: boolean; downloading: boolean; pct: number | null; error: string | null } {
+  const mp4 = path.join(ANALYSIS_DIR, String(video.id), "source.mp4");
+  const ready = fs.existsSync(mp4) && fs.statSync(mp4).size > 0;
+  return { ready, downloading: sourceJobs.has(video.id), pct: sourcePct.get(video.id) ?? null, error: ready || sourceJobs.has(video.id) ? null : (lastSourceError.get(video.id) ?? null) };
+}
+export function ensureSourceFile(video: VideoRow, log: (l: string) => void = () => {}): Promise<string | null> {
+  const mp4 = path.join(ANALYSIS_DIR, String(video.id), "source.mp4");
+  if (fs.existsSync(mp4) && fs.statSync(mp4).size > 0) return Promise.resolve(mp4);
+  const cur = sourceJobs.get(video.id);
+  if (cur) return cur;
+  lastSourceError.delete(video.id);
+  const job = ensureSourceFileOnce(video, log).finally(() => {
+    sourceJobs.delete(video.id);
+    sourcePct.delete(video.id);
+  });
+  sourceJobs.set(video.id, job);
+  return job;
+}
+async function ensureSourceFileOnce(video: VideoRow, log: (l: string) => void): Promise<string | null> {
   const dir = path.join(ANALYSIS_DIR, String(video.id));
   const mp4 = path.join(dir, "source.mp4");
   if (fs.existsSync(mp4) && fs.statSync(mp4).size > 0) return mp4;
@@ -78,7 +99,7 @@ export async function ensureSourceFile(video: VideoRow, log: (l: string) => void
   if (!/tiktok\.com/.test(video.url)) {
     // YouTube, Instagram, etc. : téléchargement par yt-dlp.
     try {
-      await downloadGenericVideo(video.url, mp4);
+      await downloadGenericVideo(video.url, mp4, (p) => sourcePct.set(video.id, p));
       return mp4;
     } catch (e) {
       lastSourceError.set(video.id, (e as Error).message);

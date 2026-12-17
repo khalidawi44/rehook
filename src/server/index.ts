@@ -31,7 +31,7 @@ import { discoveryMode, importUrls, log, runCollection, runState, runWatch, sche
 import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, registerCaptureFile, renameCapture, saveCapture, startCaptureConversion, listConvertJobs } from "./captures.js";
-import { ensureSourceFile, lastSourceError } from "./recreate/analyze.js";
+import { ensureSourceFile, lastSourceError, sourceState } from "./recreate/analyze.js";
 import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, startMerge, getMergeJob, listMergeJobs, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
@@ -139,13 +139,24 @@ app.get("/api/videos/:id", (req, res) => {
   res.json({ ...toCard(video, account, snaps), snapshots: snaps.reverse() });
 });
 
+// État du fichier d'origine (vidéos longues importées : téléchargement en cours, avancement).
+app.get("/api/videos/:id/source-state", (req, res) => {
+  const video = db.prepare("SELECT * FROM videos WHERE id = ?").get(Number(req.params.id)) as VideoRow | undefined;
+  if (!video) return void res.status(404).json({ error: "Vidéo introuvable" });
+  const s = sourceState(video);
+  if (!s.ready && !s.downloading && req.query.start) void ensureSourceFile(video, (l) => console.warn("[rehook]", l));
+  res.json(req.query.start && !s.ready && !s.error ? { ...s, downloading: true } : s);
+});
 // Lecteur intégré : le fichier mp4 d'origine (sans les sous-titres du lecteur TikTok).
 app.get(
   "/api/videos/:id/media",
   asyncRoute(async (req, res) => {
     const video = db.prepare("SELECT * FROM videos WHERE id = ?").get(Number(req.params.id)) as VideoRow | undefined;
     if (!video) return void res.status(404).json({ error: "Vidéo introuvable" });
-    const file = await ensureSourceFile(video, (l) => console.warn("[rehook]", l));
+    // Hors TikTok (fichiers parfois très longs) : on n'attend pas la fin du téléchargement, la page suit l'avancement.
+    const job = ensureSourceFile(video, (l) => console.warn("[rehook]", l));
+    const file = /tiktok\.com/.test(video.url) ? await job : await Promise.race([job, new Promise<null>((r) => setTimeout(() => r(null), 15_000))]);
+    if (!file && sourceState(video).downloading) return void res.status(202).json({ downloading: true, pct: sourceState(video).pct });
     if (!file) return void res.status(404).json({ error: lastSourceError.get(video.id) ?? "Vidéo d'origine indisponible (démo, ou le site a refusé le fichier)" });
     if (req.query.download) {
       // Téléchargement pour monter ailleurs (CapCut, éditeur TikTok) : nom de fichier lisible.

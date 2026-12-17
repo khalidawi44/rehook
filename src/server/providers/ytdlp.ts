@@ -44,7 +44,7 @@ const cookieArgs = () => {
   return /^(firefox|chrome|edge|brave|opera|vivaldi|chromium|safari)$/.test(b) ? ["--cookies-from-browser", b] : [];
 };
 
-function run(args: string[], timeoutMs: number): Promise<string> {
+function run(args: string[], timeoutMs: number, onLine?: (l: string) => void): Promise<string> {
   return ensureYtDlp().then(
     (bin) =>
       new Promise<string>((resolve, reject) => {
@@ -52,8 +52,16 @@ function run(args: string[], timeoutMs: number): Promise<string> {
         let out = "";
         let err = "";
         const t = setTimeout(() => { p.kill(); reject(new Error("trop long, abandon")); }, timeoutMs);
-        p.stdout.on("data", (d: Buffer) => (out += d));
-        p.stderr.on("data", (d: Buffer) => (err += d));
+        p.stdout.on("data", (d: Buffer) => {
+          out += d;
+          if (onLine) for (const l of String(d).split(/\r?\n/)) if (l.trim()) onLine(l.trim());
+          if (out.length > 200_000) out = out.slice(-100_000);
+        });
+        p.stderr.on("data", (d: Buffer) => {
+          err += d;
+          if (onLine) for (const l of String(d).split(/\r?\n/)) if (l.trim()) onLine(l.trim());
+          if (err.length > 200_000) err = err.slice(-100_000);
+        });
         p.on("error", (e) => { clearTimeout(t); reject(e); });
         p.on("close", (code) => {
           clearTimeout(t);
@@ -102,11 +110,27 @@ export async function fetchGenericVideo(url: string, source = "import"): Promise
   };
 }
 
-/** Télécharge la vidéo en MP4 (H.264 et AAC de préférence, 1080p au plus : ce que CapCut lit sans conversion). */
-export async function downloadGenericVideo(url: string, outFile: string): Promise<void> {
+/** Télécharge la vidéo en MP4 (H.264 et AAC de préférence, 1080p au plus : ce que CapCut lit sans conversion).
+ * Vidéos longues (17/12/2026) : plus de limite de 15 min ni de 1,5 Go (une vidéo d'une heure était coupée en route
+ * et ne se chargeait jamais dans le Montage) ; un téléchargement interrompu reprend où il s'était arrêté ; avancement en %. */
+export async function downloadGenericVideo(url: string, outFile: string, onPct?: (pct: number) => void): Promise<void> {
   if (!isHttp(url)) throw new Error("Lien non reconnu");
   const tmp = outFile.replace(/\.mp4$/, "") + ".dl.mp4";
-  await run(["--no-playlist", "--no-warnings", "--no-progress", "-S", "vcodec:h264,res:1080,acodec:m4a", "--merge-output-format", "mp4", "--max-filesize", "1500m", "--ffmpeg-location", FFMPEG, "--force-overwrites", "-o", tmp, "--", url], 15 * 60_000);
-  if (!fs.existsSync(tmp) || fs.statSync(tmp).size === 0) throw new Error("fichier vide ou trop gros");
+  let part = 0;
+  let last = -1;
+  await run(
+    ["--no-playlist", "--no-warnings", "--newline", "--progress-template", "download:PCT %(progress._percent_str)s", "-S", "vcodec:h264,res:1080,acodec:m4a", "--merge-output-format", "mp4", "--max-filesize", "8g", "--continue", "--ffmpeg-location", FFMPEG, "-o", tmp, "--", url],
+    4 * 3600_000,
+    (l) => {
+      if (/Destination:/.test(l)) part++;
+      const m = /PCT\s*([\d.]+)%/.exec(l);
+      if (!m || !onPct) return;
+      // deux fichiers (image puis son) : l'image compte pour 90 %
+      const p = part <= 1 ? parseFloat(m[1]) * 0.9 : 90 + parseFloat(m[1]) * 0.1;
+      const r = Math.floor(p);
+      if (r !== last) onPct((last = r));
+    },
+  );
+  if (!fs.existsSync(tmp) || fs.statSync(tmp).size === 0) throw new Error("fichier vide");
   fs.renameSync(tmp, outFile);
 }

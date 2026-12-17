@@ -447,6 +447,41 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
   };
 
   const loadedFor = useRef<string | null>(null);
+  // Vidéos importées longues : le fichier se télécharge encore. On suit l'avancement et on recharge l'aperçu quand il est prêt.
+  const [dl, setDl] = useState<Record<string, { pct: number | null; error: string | null; ready: boolean }>>({});
+  const [srcGen, setSrcGen] = useState(0);
+  useEffect(() => {
+    const ids = [...new Set(clips.filter((c) => c.source.kind === "video").map((c) => c.source.id))];
+    const todo = ids.filter((id) => !dl[id]?.ready && !dl[id]?.error);
+    if (!todo.length) return;
+    let alive = true;
+    const tick = async () => {
+      const next: typeof dl = {};
+      for (const id of todo) {
+        try {
+          const r = await fetch(`/api/videos/${id}/source-state?start=1`).then((x) => x.json());
+          next[id] = { pct: r.pct ?? null, error: r.error ?? null, ready: !!r.ready };
+        } catch {
+          /* réessai au prochain tour */
+        }
+      }
+      if (!alive) return;
+      const became = Object.entries(next).some(([id, s]) => s.ready && !dl[id]?.ready && dl[id] !== undefined);
+      if (Object.entries(next).some(([id, s]) => JSON.stringify(s) !== JSON.stringify(dl[id]))) setDl((d) => ({ ...d, ...next }));
+      if (became) {
+        loadedFor.current = null;
+        setSrcGen((g) => g + 1);
+      }
+    };
+    const t0 = setTimeout(tick, Object.keys(dl).length ? 2500 : 0);
+    const t = setInterval(tick, 2500);
+    return () => {
+      alive = false;
+      clearTimeout(t0);
+      clearInterval(t);
+    };
+  }, [clips, dl]);
+  const waitingDl = Object.entries(dl).filter(([id, s]) => !s.ready && clips.some((c) => c.source.kind === "video" && c.source.id === id));
   const seekTo = useCallback((t: number, play: boolean) => {
     if (audioOnlyRef.current) {
       const m = musicRef.current;
@@ -575,6 +610,11 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       seekTo(head, true);
     }
   };
+  // Fichier d'origine arrivé : l'aperçu recharge la vidéo à l'endroit de la barre rouge.
+  useEffect(() => {
+    if (srcGen) seekTo(head, playing);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [srcGen]);
   const goTo = (t: number) => {
     const tt = Math.max(0, Math.min(total, t));
     setHead(tt);
@@ -1745,6 +1785,22 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
               className="h-full w-full rounded-xl"
               style={{ objectFit: fit, filter: live.filter || undefined, transform: live.transform || undefined, opacity: live.opacity, imageRendering: live.pixelate ? "pixelated" : undefined, clipPath: live.clipPath || undefined, borderRadius: live.borderRadius || undefined, backgroundColor: fit === "contain" ? padColor : undefined }}
             />
+            {waitingDl.length ? (
+              <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-xl bg-black/80 p-4 text-center text-sm text-zinc-200">
+                {waitingDl.map(([id, s]) => {
+                  const name = clips.find((c) => c.source.kind === "video" && c.source.id === id)?.name ?? "la vidéo";
+                  return s.error ? (
+                    <div key={id} className="text-red-300">Impossible de télécharger « {name} » : {s.error}</div>
+                  ) : (
+                    <div key={id} className="w-full max-w-sm">
+                      <div>Téléchargement de « {name} »{s.pct != null ? ` : ${s.pct} %` : "…"}</div>
+                      <div className="mt-1 h-2 overflow-hidden rounded bg-zinc-800"><div className="h-full bg-red-500 transition-all" style={{ width: `${s.pct ?? 2}%` }} /></div>
+                      <div className="mt-1 text-xs text-zinc-400">Une vidéo longue peut prendre plusieurs minutes. Tu peux continuer à préparer le montage, l'aperçu s'affiche dès que c'est fini.</div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
             {/* La gomme agit sur la vidéo : son calque est juste au-dessus d'elle, sous les logos, images et textes ajoutés. */}
             <EraseLive video={videoRef} zones={liveZones} W={out.w} H={out.h} fit={fit} />
             {activeOverlays.map((o) =>
@@ -2445,7 +2501,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                   <div
                     className="pointer-events-none absolute inset-0 opacity-70"
                     style={{
-                      backgroundImage: `url(${api.thumbsUrl(c.source)})`,
+                      backgroundImage: c.source.kind === "video" && !dl[c.source.id]?.ready ? undefined : `url(${api.thumbsUrl(c.source)}?g=${srcGen})`,
                       backgroundSize: `${(c.durationS / Math.max(0.1, c.outS - c.inS)) * 100}% 100%`,
                       backgroundPosition: `${(c.inS / Math.max(0.1, c.durationS - (c.outS - c.inS))) * 100}% 0`,
                       backgroundRepeat: "no-repeat",
@@ -2456,7 +2512,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                   <div
                     className="pointer-events-none absolute bottom-0 left-0 h-1/3 w-full opacity-80"
                     style={{
-                      backgroundImage: `url(${api.waveUrl(c.source)})`,
+                      backgroundImage: c.source.kind === "video" && !dl[c.source.id]?.ready ? undefined : `url(${api.waveUrl(c.source)}?g=${srcGen})`,
                       backgroundSize: `${(c.durationS / Math.max(0.1, c.outS - c.inS)) * 100}% 100%`,
                       backgroundPosition: `${(c.inS / Math.max(0.1, c.durationS - (c.outS - c.inS))) * 100}% 0`,
                       backgroundRepeat: "no-repeat",
