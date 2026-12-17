@@ -54,7 +54,7 @@ import { imageProvider } from "./recreate/images.js";
 import { voiceProvider } from "./recreate/voice.js";
 import { COVERS_DIR, LEGACY_RENDERS_DIR, PUBLIC_DIR, RENDERS_DIR, ROOT } from "./paths.js";
 import { authEnabled, installAuth } from "./auth.js";
-import { miftahJobs, registerMiftah } from "./miftah/index.js";
+import { CLIPS_DIR as MIFTAH_CLIPS, miftahJobs, registerMiftah } from "./miftah/index.js";
 import { registerEquipe } from "./miftah/equipe.js";
 import { autoExitEnabled, busy, installLifecycle } from "./lifecycle.js";
 import { applyUpdate, checkUpdate, scheduleUpdateChecks, updatable, updateState } from "./update.js";
@@ -1037,6 +1037,7 @@ app.get("/miftah-out/:file", (req, res) => {
   if (!f) return void res.status(404).end();
   res.sendFile(f, { acceptRanges: true });
 });
+app.use("/public/miftah-clips", express.static(MIFTAH_CLIPS, { acceptRanges: true }));
 app.use("/public", express.static(PUBLIC_DIR));
 
 const dist = path.join(ROOT, "dist");

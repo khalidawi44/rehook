@@ -65,7 +65,8 @@ const EDGE_OF: Record<string, { v: string; rate: string; pitch?: string }> = {
 /** Passages qu'on peut remplacer par une voix importée (enregistrement perso, voix faite ailleurs). */
 export const IMPORT_KEYS = ["verset", "question", "hadith", "suite", "site"] as const;
 export const VOIX_DIR = path.join(PUBLIC_DIR, "miftah-voix");
-export const CLIPS_DIR = path.join(PUBLIC_DIR, "miftah-clips");
+/** Clips des vidéos Miftâh. MIFTAH_CLIPS_DIR dans .env pour les mettre sur un autre disque (17/12/2026 : F:\\Paysages). */
+export const CLIPS_DIR = process.env.MIFTAH_CLIPS_DIR || path.join(PUBLIC_DIR, "miftah-clips");
 export type MiftahVoice = keyof typeof VOICES | "grand-pere-doux";
 
 // Mots qui signalent un être vivant à l'écran (personnes, animaux) : clip écarté d'office.
@@ -156,8 +157,10 @@ async function download(url: string, dest: string, maxMb = 120): Promise<void> {
   // Fichier déjà dans data/public (clips préparés ou importés) : simple copie.
   const local = url.match(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/public\/(.+)$/);
   if (local) {
-    const f = path.join(PUBLIC_DIR, decodeURIComponent(local[1]));
-    if (!f.startsWith(PUBLIC_DIR) || !fs.existsSync(f)) throw new Error("clip local introuvable : " + local[1]);
+    const rel = decodeURIComponent(local[1]);
+    const clip = rel.startsWith("miftah-clips/") ? path.join(CLIPS_DIR, rel.slice("miftah-clips/".length)) : null;
+    const f = clip ?? path.join(PUBLIC_DIR, rel);
+    if (!(clip ? f.startsWith(CLIPS_DIR) : f.startsWith(PUBLIC_DIR)) || !fs.existsSync(f)) throw new Error("clip local introuvable : " + local[1]);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(f, dest);
     return;
