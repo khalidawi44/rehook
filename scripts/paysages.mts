@@ -4,6 +4,7 @@
 //    et la liste des scènes (data\paysages\scenes.json). Rien n'est coupé.
 // 2. couper : lit data\paysages\choix.json (scènes choisies, nom, titre) et crée chaque clip dans le dossier
 //    des clips Miftâh (data\public\miftah-clips ou MIFTAH_CLIPS_DIR), sans le son, avec sa fiche .json (source).
+//    Fiche source : « <chaîne>, <titre>, libre de droits selon Miftâh ». Jamais le nom de Fabrice.
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
