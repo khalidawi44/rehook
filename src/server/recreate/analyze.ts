@@ -19,7 +19,15 @@ export type SourceAnalysis = {
   videoFile: string | null;
 };
 
-const ANALYSIS_DIR = path.join(DATA_DIR, "analysis");
+/** Vidéos d'origine téléchargées et leurs analyses. REHOOK_SOURCES_DIR dans .env pour les mettre sur un autre disque
+ * (ex. D:\\REHOOK-sources) : une vidéo d'une heure pèse plusieurs Go. Les vidéos déjà là dans data\\analysis restent lues. */
+const LEGACY_ANALYSIS_DIR = path.join(DATA_DIR, "analysis");
+export const ANALYSIS_DIR = process.env.REHOOK_SOURCES_DIR || LEGACY_ANALYSIS_DIR;
+try {
+  fs.mkdirSync(ANALYSIS_DIR, { recursive: true });
+} catch {
+  /* disque absent : erreur claire au premier téléchargement */
+}
 const MAX_BYTES = 150 * 1024 * 1024;
 
 function parseVtt(vtt: string): string {
@@ -73,13 +81,15 @@ export const lastSourceError = new Map<number, string>();
 const sourceJobs = new Map<number, Promise<string | null>>();
 export const sourcePct = new Map<number, number>();
 export function sourceState(video: VideoRow): { ready: boolean; downloading: boolean; pct: number | null; error: string | null } {
-  const mp4 = path.join(ANALYSIS_DIR, String(video.id), "source.mp4");
-  const ready = fs.existsSync(mp4) && fs.statSync(mp4).size > 0;
+  const ok = (f: string) => fs.existsSync(f) && fs.statSync(f).size > 0;
+  const ready = ok(path.join(ANALYSIS_DIR, String(video.id), "source.mp4")) || ok(path.join(LEGACY_ANALYSIS_DIR, String(video.id), "source.mp4"));
   return { ready, downloading: sourceJobs.has(video.id), pct: sourcePct.get(video.id) ?? null, error: ready || sourceJobs.has(video.id) ? null : (lastSourceError.get(video.id) ?? null) };
 }
 export function ensureSourceFile(video: VideoRow, log: (l: string) => void = () => {}): Promise<string | null> {
   const mp4 = path.join(ANALYSIS_DIR, String(video.id), "source.mp4");
   if (fs.existsSync(mp4) && fs.statSync(mp4).size > 0) return Promise.resolve(mp4);
+  const old = path.join(LEGACY_ANALYSIS_DIR, String(video.id), "source.mp4");
+  if (old !== mp4 && fs.existsSync(old) && fs.statSync(old).size > 0) return Promise.resolve(old);
   const cur = sourceJobs.get(video.id);
   if (cur) return cur;
   lastSourceError.delete(video.id);
