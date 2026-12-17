@@ -265,7 +265,16 @@ function segment(text: string, map: Record<string, string>): Seg[] {
 /** Voix arabe « même timbre » : fichiers déjà faits avec le clone de la voix Rémy (tools/voix-arabe.py), rangés par texte. */
 export const VOIX_AR_DIR = path.join(PUBLIC_DIR, "miftah-voix-ar");
 export const arKey = (text: string) => createHash("sha1").update(text.normalize("NFC").trim()).digest("hex").slice(0, 16);
+/** Mots du verset de l'épisode, avec leur place dans la récitation : un mot arabe cité dans la narration
+ *  (ex. [[awtâd|أَوْتَادًا]]) est dit par le récitateur lui-même, avec sa mélodie (Fabrice, 17/12/2026). */
+let RECITED: { ar: string; file: string; start: number; end: number }[] = [];
+const arBare = (t: string) => t.normalize("NFKD").replace(/[\p{M}\u0640]/gu, "").replace(/[إأآٱ]/g, "ا").replace(/ى/g, "ي").replace(/\s+/g, " ").trim();
 async function speakArabic(text: string, out: string) {
+  const hit = RECITED.find((w) => arBare(w.ar) === arBare(text));
+  if (hit) {
+    await ffmpeg(["-ss", Math.max(0, hit.start - 0.04).toFixed(3), "-to", (hit.end + 0.12).toFixed(3), "-i", hit.file, "-af", "afade=t=in:d=0.02,areverse,afade=t=in:d=0.08,areverse,loudnorm=I=-16:TP=-1.5", "-ar", "44100", "-ac", "1", "-b:a", "160k", out]);
+    return;
+  }
   const cached = ["wav", "mp3"].map((e) => path.join(VOIX_AR_DIR, `${arKey(text)}.${e}`)).find((f) => fs.existsSync(f));
   if (cached) {
     // Les longues pauses à l'intérieur de la phrase sont ramenées à 0,08 s pour un débit continu.
@@ -624,6 +633,7 @@ async function buildVerse(req: MiftahReq, dir: string, rel: string, log: (l: str
   const words: NonNullable<MiftahSegment["verseWords"]> = [];
   const translation: NonNullable<MiftahSegment["translation"]> = [];
   let t = 0;
+  RECITED = [];
   for (let a = from; a <= to; a++) {
     const name = `ayah-${pad3(s)}${pad3(a)}.mp3`;
     const cached = path.join(CACHE, req.reciter, name);
@@ -637,6 +647,7 @@ async function buildVerse(req: MiftahReq, dir: string, rel: string, log: (l: str
       const st = tt[i * 2] != null ? tt[i * 2] / 1000 : (i / ws.length) * d;
       const en = tt[i * 2 + 1] != null ? tt[i * 2 + 1] / 1000 : ((i + 1) / ws.length) * d;
       words.push({ ar: w.a, fr: w.fr, start: t + st, end: t + en, verse: a });
+      RECITED.push({ ar: w.a, file: cached, start: st, end: en });
     });
     translation.push({ verse: a, text: (tr[a - 1]?.[0] ?? "").replace(/\[\d+\]/g, "").trim(), start: t, end: t + d });
     t += d;
