@@ -145,8 +145,22 @@ const Verse: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, 
   // le verset en cours, découpé en lignes de 5 mots maximum
   const idx = vw.findIndex((w) => t >= w.start && t < w.end + 0.05);
   const cur = idx >= 0 ? vw[idx] : null;
+  // Versets longs (ex. Al-Hadîd 57:25) : 4 mots par ligne, 3 lignes à la fois (page qui suit la récitation),
+  // et la traduction découpée en morceaux qui suivent l'avancée du verset. Sinon tout se chevauche.
   const lines: (typeof vw)[] = [];
-  for (let i = 0; i < vw.length; i += 5) lines.push(vw.slice(i, i + 5));
+  for (let i = 0; i < vw.length; i += 4) lines.push(vw.slice(i, i + 4));
+  let last = -1;
+  vw.forEach((w, i) => { if (t >= w.start) last = i; });
+  const page = Math.floor(Math.max(0, Math.floor(Math.max(0, last) / 4)) / 3);
+  const shown = lines.slice(page * 3, page * 3 + 3);
+  const trChunks: string[] = [];
+  for (const sent of (curTr?.text ?? "").split(/(?<=[.!?;])\s+/)) {
+    const prev = trChunks[trChunks.length - 1];
+    if (prev && (prev + " " + sent).length <= 150) trChunks[trChunks.length - 1] = prev + " " + sent;
+    else trChunks.push(sent);
+  }
+  const progress = vw.length ? (last + 1) / vw.length : 0;
+  const trText = trChunks.length > 1 ? trChunks[Math.min(trChunks.length - 1, Math.floor(progress * trChunks.length * 0.999))] : curTr?.text ?? "";
   return (
     <AbsoluteFill>
       <Visual v={s.visual} durationF={df} palette={p.palette} dim={0.62} />
@@ -155,8 +169,8 @@ const Verse: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, 
         {s.ref}
         {s.reciter ? <div style={{ fontSize: 32, color: "#cfd6f5", marginTop: 8 }}>Récitation : {s.reciter}</div> : null}
       </div>
-      <div style={{ position: "absolute", top: 470, left: 50, right: 50, direction: "rtl", textAlign: "center", fontFamily: AR, fontSize: 92, lineHeight: 1.75, color: "#fff", textShadow: "0 4px 24px rgba(0,0,0,.8)" }}>
-        {lines.map((l, k) => (
+      <div style={{ position: "absolute", top: 470, left: 50, right: 50, direction: "rtl", textAlign: "center", fontFamily: AR, fontSize: 84, lineHeight: 1.75, color: "#fff", textShadow: "0 4px 24px rgba(0,0,0,.8)" }}>
+        {shown.map((l, k) => (
           <div key={k}>
             {l.map((w, i) => (
               <span key={i} style={{ color: w === cur ? p.palette[1] : t >= w.end ? "#ffffff" : "rgba(255,255,255,.55)", margin: "0 12px" }}>
@@ -167,11 +181,11 @@ const Verse: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, 
         ))}
       </div>
       {cur ? (
-        <div style={{ position: "absolute", top: 1180, left: 0, right: 0, textAlign: "center", fontFamily: FR, fontWeight: 700, fontSize: 56, color: p.palette[1] }}>{cur.fr}</div>
+        <div style={{ position: "absolute", top: 940, left: 0, right: 0, textAlign: "center", fontFamily: FR, fontWeight: 700, fontSize: 56, color: p.palette[1], textShadow: "0 4px 20px rgba(0,0,0,.9)" }}>{cur.fr}</div>
       ) : null}
       {curTr ? (
         <div style={{ position: "absolute", bottom: 250, left: 80, right: 80, textAlign: "center", fontFamily: FR, fontSize: 48, lineHeight: 1.35, color: "#f2f4fb", textShadow: "0 4px 20px rgba(0,0,0,.9)" }}>
-          {curTr.text}
+          {trText}
           <div style={{ fontSize: 28, color: "#aab3d6", marginTop: 14 }}>Traduction : Rachid Maach</div>
         </div>
       ) : null}

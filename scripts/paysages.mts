@@ -70,14 +70,29 @@ async function couper() {
   for (const c of C.clips) {
     const s = S.scenes.find((x) => x.n === c.n);
     if (!s) continue;
-    const a = c.from ?? s.start + 0.3, b = Math.min(c.to ?? s.end - 0.3, a + 20);
+    // Les scènes sont repérées sur les images clés : le début noté arrive un peu après la vraie coupure,
+    // et la fin déborde sur la scène suivante. On coupe large (3 s avant), puis on garde le seul plan
+    // qui contient le début noté (détection fine des coupures sur le clip).
+    const a = c.from ?? Math.max(0, s.start - 3), b = Math.min(c.to ?? s.end, a + 16);
     const out = path.join(CLIPS_DIR, `${c.name}.mp4`);
     if (fs.existsSync(out)) { say(`déjà là : ${c.name}`); continue; }
     const tmp = out.replace(/\.mp4$/, ".tmp.mp4");
     await ff(["-y", "-ss", a.toFixed(2), "-to", b.toFixed(2), "-i", S.src, "-an", "-vf", "scale=-2:1080,fps=30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp]);
+    const target = s.start - a + 0.5;
+    const log = await ff(["-i", tmp, "-vf", "select='gt(scene,0.3)',showinfo", "-f", "null", "-"]).catch((e) => String(e));
+    const d = (await mediaDuration(tmp)) ?? b - a;
+    const cuts = [0, ...[...log.matchAll(/pts_time:([\d.]+)/g)].map((m) => Number(m[1])), d];
+    let seg: [number, number] = [0, d];
+    for (let i = 0; i < cuts.length - 1; i++) if (cuts[i] <= target && target < cuts[i + 1]) seg = [cuts[i], cuts[i + 1]];
+    if (seg[0] > 0 || seg[1] < d) {
+      const tmp2 = out.replace(/\.mp4$/, ".tmp2.mp4");
+      await ff(["-y", "-ss", (seg[0] + (seg[0] > 0 ? 0.15 : 0)).toFixed(2), "-to", (seg[1] - 0.15).toFixed(2), "-i", tmp, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", tmp2]);
+      fs.rmSync(tmp, { force: true });
+      fs.renameSync(tmp2, tmp);
+    }
     fs.renameSync(tmp, out);
     fs.writeFileSync(out + ".json", JSON.stringify({ title: c.title, source: C.source }));
-    say(`clip ${++k}/${C.clips.length} : ${c.name} (${(b - a).toFixed(1)} s)`);
+    say(`clip ${++k}/${C.clips.length} : ${c.name}`);
   }
   say(`Fini : ${k} clips dans ${CLIPS_DIR}. Ils sont dans Rehook, onglet Miftâh, « Mes vidéos ».`);
 }
