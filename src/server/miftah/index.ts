@@ -917,7 +917,9 @@ async function run(job: MiftahJob) {
     composition,
     serveUrl,
     codec: "h264",
-    crf: 20,
+    // Netteté (Fabrice, 17/12/2026 : « la qualité des images n'est pas terrible ») : images intermédiaires JPEG à 95, crf 17.
+    crf: 17,
+    jpegQuality: 95,
     outputLocation: tmp,
     inputProps: props,
     browserExecutable,
