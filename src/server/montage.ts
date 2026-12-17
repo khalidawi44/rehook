@@ -854,8 +854,29 @@ function runFfmpeg(args: string[], cwd: string, total: number, onProgress: (p: n
     });
     p.stderr.on("data", (d: Buffer) => (err += d));
     p.on("error", reject);
-    p.on("close", (code) => (code === 0 ? resolve() : reject(new Error("ffmpeg : " + err.slice(-500)))));
+    p.on("close", (code) => (code === 0 ? resolve() : reject(new Error(explainFfmpeg(err, args[args.length - 1])))));
   });
+}
+
+/** Erreurs d'écriture dites simplement (17/12/2026) : un export arrêté à 4 Go sur D: venait du système de fichiers FAT32. */
+function explainFfmpeg(err: string, out: string): string {
+  if (/No space left on device/i.test(err)) {
+    let size = 0;
+    try {
+      size = fs.statSync(out).size;
+    } catch {
+      /* fichier absent */
+    }
+    try {
+      fs.rmSync(out, { force: true });
+    } catch {
+      /* rien à enlever */
+    }
+    if (size > 4_200_000_000)
+      return `Le disque de destination (${path.parse(out).root || out}) refuse les fichiers de plus de 4 Go : il est formaté en FAT32. Solutions : convertir ce disque en NTFS (Windows, sans perdre les fichiers : invite de commandes en administrateur, « convert D: /fs:ntfs »), ou exporter en 1080p ou en plus court. Le fichier inachevé a été supprimé.`;
+    return `Disque plein pendant l'export (${path.parse(out).root || out}). Libère de la place ou change REHOOK_RENDERS_DIR dans .env. Le fichier inachevé a été supprimé.`;
+  }
+  return "ffmpeg : " + err.slice(-500);
 }
 
 /** Transcription de la bande son du montage tel qu'il sera exporté (sans la musique). */
