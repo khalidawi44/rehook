@@ -109,6 +109,8 @@ try {
   }
   if ($running) {
     Say "Arret de l'instance precedente (PID $($running.OwningProcess))."
+    # Arret voulu (mise a jour, relance) : l'ancien lanceur ne doit pas afficher « Rehook s'est arrete tout seul ».
+    Get-Date -Format o | Out-File -Encoding ascii (Join-Path $here "data\.arret-voulu")
     Stop-Process -Id $running.OwningProcess -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
   }
@@ -159,7 +161,10 @@ try {
   $proc.WaitForExit()
   $code = $proc.ExitCode
   Say "Serveur arrete (code $code)."
-  if ($code -ne 0 -and $code -ne 75 -and -not (Listening)) {
+  $voulu = Join-Path $here "data\.arret-voulu"
+  $arretVoulu = (Test-Path $voulu) -and ((Get-Date) - (Get-Item $voulu).LastWriteTime).TotalMinutes -lt 10
+  if ($arretVoulu) { Remove-Item $voulu -Force -ErrorAction SilentlyContinue; Say "Arret voulu (mise a jour ou relance) : pas d'alerte." }
+  if ($code -ne 0 -and $code -ne 75 -and -not $arretVoulu -and -not (Listening)) {
     $tail = ""
     $errLog = Join-Path $here "data\rehook.err.log"
     if (Test-Path $errLog) { $tail = ((Get-Content $errLog -Tail 12) -join "`n") }
