@@ -45,26 +45,79 @@ export async function speechSegments(file: string, inS: number, outS: number, th
   return out.length ? out : [{ start: inS, end: outS }];
 }
 
-/** Bande de miniatures (sprite horizontal) : n images de 90 px de haut. */
+// Les analyses lourdes passent une par une (deux au plus) et une même analyse demandée deux fois n'est lancée qu'une fois :
+// avant, la bibliothèque du Montage lançait en même temps une analyse complète par vidéo longue et tout le PC ramait.
+const inflight = new Map<string, Promise<unknown>>();
+let running = 0;
+const waiting: (() => void)[] = [];
+async function slot<T>(key: string, job: () => Promise<T>): Promise<T> {
+  const cur = inflight.get(key);
+  if (cur) return cur as Promise<T>;
+  const p = (async () => {
+    if (running >= 2) await new Promise<void>((r) => waiting.push(r));
+    running++;
+    try {
+      return await job();
+    } finally {
+      running--;
+      waiting.shift()?.();
+      inflight.delete(key);
+    }
+  })();
+  inflight.set(key, p);
+  return p;
+}
+
+/** Bande de miniatures (sprite horizontal) : n images de 90 px de haut.
+ * Chaque image est prise par un saut direct à son moment (-ss avant -i) : on ne décode plus toute la vidéo,
+ * une capture d'une heure se traite aussi vite qu'un clip de 10 s. */
 export async function thumbStrip(file: string, n = 24): Promise<string> {
   const out = path.join(CACHE_DIR, `thumbs-${keyOf(file, "t" + n)}.jpg`);
   if (fs.existsSync(out)) return out;
-  const d = (await mediaDuration(file)) ?? 10;
-  const fps = n / Math.max(0.5, d);
-  await ffmpeg(["-i", file, "-vf", `fps=${fps.toFixed(5)},scale=-2:90,tile=${n}x1`, "-frames:v", "1", "-q:v", "6", out]);
-  return out;
+  return slot(out, async () => {
+    if (fs.existsSync(out)) return out;
+    const d = (await mediaDuration(file)) ?? 10;
+    const dir = fs.mkdtempSync(path.join(CACHE_DIR, "ts-"));
+    try {
+      for (let i = 0; i < n; i++) {
+        const t = Math.max(0, Math.min(d - 0.2, ((i + 0.5) * d) / n));
+        const f = path.join(dir, `${String(i).padStart(3, "0")}.jpg`);
+        try {
+          await ffmpeg(["-ss", t.toFixed(2), "-i", file, "-frames:v", "1", "-vf", "scale=-2:90", "-q:v", "6", f]);
+        } catch {
+          /* image manquante : remplacée par la précédente */
+        }
+        if (!fs.existsSync(f)) {
+          const prev = path.join(dir, `${String(i - 1).padStart(3, "0")}.jpg`);
+          if (fs.existsSync(prev)) fs.copyFileSync(prev, f);
+          else await ffmpeg(["-i", file, "-frames:v", "1", "-vf", "scale=-2:90", "-q:v", "6", f]);
+        }
+      }
+      const tmp = out.replace(/\.jpg$/, ".tmp.jpg");
+      await ffmpeg(["-framerate", "1", "-i", path.join(dir, "%03d.jpg"), "-vf", `tile=${n}x1`, "-frames:v", "1", "-q:v", "6", tmp]);
+      fs.renameSync(tmp, out);
+      return out;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 }
 
-/** Image de l'onde sonore (fond transparent). */
+/** Image de l'onde sonore (fond transparent). Le son seul est lu (pas l'image), ramené à 2 000 points par seconde. */
 export async function waveImage(file: string): Promise<string | null> {
   const out = path.join(CACHE_DIR, `wave-${keyOf(file, "w")}.png`);
   if (fs.existsSync(out)) return out;
-  try {
-    await ffmpeg(["-i", file, "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=1600x60:colors=#22c55e@0.9", "-frames:v", "1", out]);
-    return out;
-  } catch {
-    return null;
-  }
+  return slot(out, async () => {
+    if (fs.existsSync(out)) return out;
+    try {
+      const tmp = out.replace(/\.png$/, ".tmp.png");
+      await ffmpeg(["-vn", "-sn", "-dn", "-i", file, "-filter_complex", "[0:a:0]aformat=channel_layouts=mono,aresample=2000,showwavespic=s=1600x60:colors=#22c55e@0.9", "-frames:v", "1", tmp]);
+      fs.renameSync(tmp, out);
+      return out;
+    } catch {
+      return null;
+    }
+  });
 }
 
 /** Tempo (BPM) par autocorrélation de l'énergie, sur 60 s max. */
