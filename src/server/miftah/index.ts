@@ -79,6 +79,9 @@ export const SceneIn = z.object({
   clip: z.object({ url: z.string().url(), kind: z.enum(["video", "image"]), title: z.string().optional() }).nullable().optional(),
   /** Plans sur les mots : quand la voix dit ce mot, la vidéo change (fleurs, rivière, pluie…). */
   beats: z.array(z.object({ word: z.string().min(1), clip: z.object({ url: z.string().url(), kind: z.enum(["video", "image"]), title: z.string().optional() }) })).max(8).default([]),
+  /** Bruitage qui va avec l'image (vent sur les montagnes, explosion d'étoile…) : fichier de data/public/miftah-sfx. */
+  sfx: z.string().optional().default(""),
+  sfxVolume: z.number().min(0).max(1).optional().default(0.35),
 });
 export const MiftahRequest = z.object({
   series: z.string().default("Science et Coran"),
@@ -213,7 +216,8 @@ function spread(text: string, durationS: number, lead = 0.12): Word[] {
 }
 
 /** Lit « Miftah » à la française, sans accent circonflexe qui gêne certaines voix. */
-const spoken = (t: string) => t.replace(/Miftâh/g, "Miftah").replace(/miftahcoran\.fr/gi, "miftah coran point f r");
+// « douas » est lu « doigts » par la voix : on lui fait dire « du-as » (vérifié par transcription, 18/12/2026).
+const spoken = (t: string) => t.replace(/\bdou(?:’|')?as\b/gi, "du-as").replace(/Miftâh/g, "Miftah").replace(/miftahcoran\.fr/gi, "miftah coran point f r");
 
 // ---------- arabe dit en arabe (règle de Fabrice, 14/12/2026) ----------
 // ﷺ, les noms de sourates et tout passage marqué [[affiché|عربي]] sont dits par une voix arabe (R roulé, vraies lettres),
@@ -823,7 +827,8 @@ async function run(job: MiftahJob) {
   const qv = await say(req.question, "voix-question", "question");
   const hv = await say(HADITH.spoken, "voix-hadith", "hadith");
   const nv = req.next.trim() ? await say(`Prochain épisode : ${req.next}.`, "voix-suite", "suite") : null;
-  const sv = await say("Application Miftâh : apprends l'arabe du Coran, gratuitement.", "voix-site", "site");
+  // Fin dite par le narrateur (Fabrice, 18/12/2026).
+  const sv = await say("Vous voulez apprendre l'arabe et notre religion ? Retrouvez-nous sur miftahcoran.fr, lien dans la bio. C'est gratuit, et ça le restera. Tout ce que nous voulons, ce sont vos douas.", "voix-site", "site");
 
   step("Images NASA (domaine public)", 0.32);
   const visuals: MiftahVisual[] = [];
@@ -879,7 +884,7 @@ async function run(job: MiftahJob) {
   segs.push({ kind: "hadith", durationS: hv.durationS + 0.8, text: HADITH.text, onScreen: `« ${HADITH.text} »`, ref: HADITH.ref, audio: relOf(hv.file), words: [], visual: at(2) });
   segs.push({ kind: "question", durationS: qv.durationS + 1.6, text: stripMarks(req.question), audio: relOf(qv.file), words: [], visual: at(1) });
   if (nv) segs.push({ kind: "next", durationS: nv.durationS + 0.6, text: req.next, onScreen: req.next, audio: relOf(nv.file), words: [], visual: at(3) });
-  segs.push({ kind: "site", durationS: sv.durationS + 1.8, text: "Application Miftâh", audio: relOf(sv.file), words: [], visual: at(0) });
+  segs.push({ kind: "site", durationS: sv.durationS + 1.8, text: "Lien dans la bio · gratuit, et ça le restera", audio: relOf(sv.file), words: [], visual: at(0) });
 
   // Sons : boum à l'ouverture, nappe grave sous la narration, rien pendant le verset, boum sur la fin.
   step("Bruitages graves", 0.55);
@@ -894,10 +899,16 @@ async function run(job: MiftahJob) {
   job.fondUsed = fond.label;
   log(`fond sonore : ${fond.label}`);
   const snd = await makeSounds(dir, rel, t, fond.file);
-  const sounds: MiftahSound[] = [
-    { file: snd.boom, startS: 0, durationS: 6, volume: 0.9, fadeS: 0.05 },
-    { file: snd.boom, startS: starts[segs.length - 1], durationS: 5, volume: 0.8, fadeS: 0.05 },
-  ];
+  // Plus de « boum » sourd au début ni à la fin (Fabrice, 18/12/2026) : seulement des bruitages qui vont avec l'image.
+  void snd.boom;
+  const sounds: MiftahSound[] = [];
+  req.scenes.forEach((sc, i) => {
+    if (!sc.sfx) return;
+    const f = path.join(PUBLIC_DIR, "miftah-sfx", path.basename(sc.sfx));
+    if (!fs.existsSync(f)) return log(`bruitage introuvable : ${sc.sfx}`);
+    const k = i + 1; // segment 0 = couverture
+    sounds.push({ file: `miftah-sfx/${path.basename(sc.sfx)}`, startS: starts[k], durationS: Math.max(1, segs[k].durationS), volume: sc.sfxVolume, fadeS: 0.6 });
+  });
   if (fond.label !== "aucun") {
     const v = fond.file ? fond.volume : 0.22;
     // Rien sous le verset récité : le fond s'arrête avant et reprend après.
