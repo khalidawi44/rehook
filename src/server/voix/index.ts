@@ -226,7 +226,7 @@ export async function modeleDepuisSon(src: string, name: string, o: { debut: num
 }
 
 // ---------- créations ----------
-type Reglages = { vitesse: number; hauteur: number; expressivite: number };
+type Reglages = { vitesse: number; hauteur: number; expressivite: number; cfg?: number };
 /** Vitesse (0,7 à 1,4) et hauteur (en demi-tons, -6 à +6) sans changer le reste de la voix. */
 function postFilter(r: Reglages): string {
   const f: string[] = ["aresample=24000"];
@@ -287,7 +287,7 @@ export async function sayWithVoice(text: string, voix: string, lang: string, r: 
   const ref = modeleRef(voix);
   if (!fs.existsSync(ref)) throw new Error(`Voix introuvable : ${voix}`);
   const reqFile = wavOut + ".json";
-  fs.writeFileSync(reqFile, JSON.stringify({ mode: "tts", ref, text, lang, out: wavOut, exaggeration: r.expressivite, cfg: 0.5, temperature: 0.7, seed: 1234 }));
+  fs.writeFileSync(reqFile, JSON.stringify({ mode: "tts", ref, text, lang, out: wavOut, exaggeration: r.expressivite, cfg: r.cfg ?? 0.5, temperature: 0.7, seed: 1234 }));
   const jj = j ?? newJob("creation", "Voix");
   await run(py, [SCRIPT, reqFile], jj, (l) => {
     const m = /^PROGRESS (\d+)\/(\d+)/.exec(l);
@@ -302,8 +302,11 @@ export async function sayWithVoice(text: string, voix: string, lang: string, r: 
 /** Pour le studio Miftâh : un passage dit avec une voix du labo, en mp3 normalisé. */
 export async function voixPourMiftah(text: string, voix: string, out: string): Promise<void> {
   const wav = out + ".labo.wav";
-  await sayWithVoice(text, voix, /[\u0600-\u06FF]/.test(text) && !/[a-zà-ÿ]/i.test(text) ? "ar" : "fr", { vitesse: 1, hauteur: 0, expressivite: 0.5 }, wav);
-  await ffmpeg(["-y", "-i", wav, "-af", "loudnorm=I=-16:TP=-1.5", "-ac", "1", "-ar", "44100", "-b:a", "160k", out]);
+  // Débit posé de documentaire (Fabrice, 18/12/2026 : « elle parle trop vite ») : cfg 0,3 (le modèle parle plus lentement)
+  // puis ralenti léger ; souffle et bruit de fond retirés (« bruit de fond bizarre »).
+  const vit = Math.min(1, Math.max(0.7, Number(process.env.MIFTAH_LABO_VITESSE) || 0.85));
+  await sayWithVoice(text, voix, /[\u0600-\u06FF]/.test(text) && !/[a-zà-ÿ]/i.test(text) ? "ar" : "fr", { vitesse: 1, hauteur: 0, expressivite: 0.5, cfg: 0.3 }, wav);
+  await ffmpeg(["-y", "-i", wav, "-af", `highpass=f=70,afftdn=nf=-28,atempo=${vit.toFixed(3)},loudnorm=I=-16:TP=-1.5`, "-ac", "1", "-ar", "44100", "-b:a", "160k", out]);
   fs.rmSync(wav, { force: true });
 }
 

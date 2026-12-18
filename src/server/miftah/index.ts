@@ -757,7 +757,8 @@ async function pickFond(req: MiftahReq, dir: string, total: number, log: (l: str
   const L = listFonds();
   if (want !== "auto") {
     const f = L.find((x) => x.name === want);
-    if (f) return { file: f.path, label: f.name, volume: 0.22 };
+    // Musique de documentaire (Fabrice, 18/12/2026) : plus bas qu'un fond de voix, la narration passe devant.
+    if (f) return { file: f.path, label: f.name, volume: /^musique-/.test(path.basename(f.path)) ? 0.16 : 0.22 };
     log(`fond « ${want} » introuvable : choix automatique`);
   }
   if (!L.length) return { file: null, label: "synthèse", volume: 0.22 };
