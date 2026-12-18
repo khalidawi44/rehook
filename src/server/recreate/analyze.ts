@@ -73,10 +73,13 @@ async function whisper(audioFile: string, language: string | undefined, log: (l:
   }
 }
 
-// ---------- Rangement lisible (Fabrice, 18/12/2026) ----------
-// Avant : F:\REHOOK-sources\1349\source.mp4. Maintenant :
-// F:\REHOOK-sources\YouTube\fkj1\Terre Sous Influence [1349]\Terre Sous Influence.mp4
-// Le numéro entre crochets reste la clé : on retrouve toujours le dossier, même si le titre change.
+// ---------- Rangement par genre (Fabrice, 18/12/2026) ----------
+// Le moins de dossiers possible : un dossier par genre, les vidéos directement dedans.
+//   F:\REHOOK-sources\Nasheeds\Emotional Background Nasheed [1348].mp4
+//   F:\REHOOK-sources\Documentaires\Terre Sous Influence [1349].mp4
+// Genres : Nasheeds, Documentaires, Voix masculines, Voix féminines, Autres (devinés d'après le titre).
+// Pour changer le genre d'une vidéo : la glisser dans un autre dossier de genre, Rehook la retrouve par son [numéro].
+// Le travail de Rehook (images clés, analyse) va dans le dossier caché « .analyse ».
 const clean = (t: string, max = 70) =>
   (t || "")
     .replace(/https?:\/\/\S+/g, "")
@@ -86,88 +89,115 @@ const clean = (t: string, max = 70) =>
     .trim()
     .slice(0, max)
     .replace(/[. ]+$/, "");
-const PLATFORMS: Record<string, string> = { tiktok: "TikTok", youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", twitter: "X", x: "X", vimeo: "Vimeo", dailymotion: "Dailymotion" };
-function platformLabel(v: VideoRow): string {
-  const p = (v.platform || "").toLowerCase();
-  if (PLATFORMS[p]) return PLATFORMS[p];
-  const host = /^https?:\/\/(?:www\.|m\.)?([^/.]+)/i.exec(v.url ?? "")?.[1]?.toLowerCase() ?? "";
-  if (host === "youtu") return "YouTube";
-  return PLATFORMS[host] ?? (clean(host, 30) || "Autres");
+export const GENRES = ["Nasheeds", "Documentaires", "Voix masculines", "Voix féminines", "Autres"] as const;
+export function videoGenre(v: VideoRow): (typeof GENRES)[number] {
+  const t = `${v.caption ?? ""} ${v.hashtags ?? ""}`.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/nash[ie]{1,2}d|nachid|anachid|anash|nasheed|نشيد|اناشيد|أناشيد|humming/.test(t)) return "Nasheeds";
+  if (/voix (feminine|de femme|femme)|female voice|woman voice|narratrice/.test(t)) return "Voix féminines";
+  if (/voix (masculine|d.homme|homme)|male voice|man voice|narrateur/.test(t)) return "Voix masculines";
+  if (/documentaire|documentary|docu\b|reportage/.test(t)) return "Documentaires";
+  return "Autres";
 }
 export function videoTitle(v: VideoRow): string {
-  return clean(v.caption, 60) || clean(v.external_id, 40) || `video ${v.id}`;
+  return clean(v.caption, 70) || clean(v.external_id, 40) || `video ${v.id}`;
 }
-let dirIndex: Map<number, string> | null = null;
-function indexDirs(): Map<number, string> {
-  if (dirIndex) return dirIndex;
-  dirIndex = new Map();
-  const walk = (d: string, depth: number) => {
-    let ents: fs.Dirent[] = [];
+const WORK_DIR = path.join(ANALYSIS_DIR, ".analyse");
+let fileIndex: Map<number, string> | null = null;
+function indexFiles(): Map<number, string> {
+  if (fileIndex) return fileIndex;
+  fileIndex = new Map();
+  for (const g of fs.existsSync(ANALYSIS_DIR) ? fs.readdirSync(ANALYSIS_DIR, { withFileTypes: true }) : []) {
+    if (!g.isDirectory() || g.name.startsWith(".")) continue;
+    let files: string[] = [];
     try {
-      ents = fs.readdirSync(d, { withFileTypes: true });
+      files = fs.readdirSync(path.join(ANALYSIS_DIR, g.name));
     } catch {
-      return;
+      continue;
     }
-    for (const e of ents) {
-      if (!e.isDirectory()) continue;
-      const m = /\[(\d+)\]$/.exec(e.name);
-      if (m) dirIndex!.set(Number(m[1]), path.join(d, e.name));
-      else if (depth < 2) walk(path.join(d, e.name), depth + 1);
+    for (const f of files) {
+      const m = /\[(\d+)\]\.mp4$/i.exec(f);
+      if (m) fileIndex.set(Number(m[1]), path.join(ANALYSIS_DIR, g.name, f));
+    }
+  }
+  return fileIndex;
+}
+/** Dossier de travail de la vidéo (images clés, analyse), caché. */
+export function videoDir(v: VideoRow): string {
+  if (!fs.existsSync(WORK_DIR)) {
+    fs.mkdirSync(WORK_DIR, { recursive: true });
+    if (process.platform === "win32") spawnHide(WORK_DIR);
+  }
+  return path.join(WORK_DIR, String(v.id));
+}
+function spawnHide(p: string) {
+  try {
+    void import("node:child_process").then((cp) => cp.execFile("attrib", ["+h", p], { windowsHide: true }, () => {}));
+  } catch {
+    // pas grave : le dossier reste visible
+  }
+}
+/** Fichier vidéo : « <genre>\<titre> [n°].mp4 ». Si la vidéo a été glissée dans un autre genre, on la retrouve là. */
+export function videoFileIn(_dir: string, v: VideoRow): string {
+  const known = indexFiles().get(v.id);
+  if (known && fs.existsSync(known)) return known;
+  const f = path.join(ANALYSIS_DIR, videoGenre(v), `${videoTitle(v)} [${v.id}].mp4`);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  indexFiles().set(v.id, f);
+  return f;
+}
+/** Range un ancien emplacement (« 1349\source.mp4 », « YouTube\compte\titre [1349]\… ») au nouveau. */
+function rangerUn(v: VideoRow, oldDir: string): boolean {
+  let moved = false;
+  for (const f of fs.readdirSync(oldDir)) {
+    const from = path.join(oldDir, f);
+    if (/\.mp4$/i.test(f) && !/^frame/i.test(f) && fs.statSync(from).isFile()) {
+      const to = videoFileIn("", v);
+      if (!fs.existsSync(to)) fs.renameSync(from, to);
+      moved = true;
+    } else {
+      const wd = videoDir(v);
+      fs.mkdirSync(wd, { recursive: true });
+      if (!fs.existsSync(path.join(wd, f))) fs.renameSync(from, path.join(wd, f));
+    }
+  }
+  try {
+    fs.rmdirSync(oldDir);
+  } catch {
+    // pas vide
+  }
+  return moved;
+}
+const rmEmpty = (d: string) => {
+  try {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) rmEmpty(path.join(d, e.name));
+    if (d !== ANALYSIS_DIR && !fs.readdirSync(d).length) fs.rmdirSync(d);
+  } catch {
+    // ignoré
+  }
+};
+/** Au démarrage : tout ancien rangement est remis par genre, et les dossiers vides sont retirés. */
+export function rangerAnciensDossiers(): number {
+  if (!fs.existsSync(ANALYSIS_DIR)) return 0;
+  const get = (id: number) => db.prepare("SELECT * FROM videos WHERE id = ?").get(id) as VideoRow | undefined;
+  let n = 0;
+  const walk = (d: string, depth: number) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name.startsWith(".")) continue;
+      const full = path.join(d, e.name);
+      const m = depth === 0 ? /^(\d+)$/.exec(e.name) : /\[(\d+)\]$/.exec(e.name);
+      const v = m ? get(Number(m[1])) : undefined;
+      if (v) {
+        try {
+          if (rangerUn(v, full)) n++;
+        } catch {
+          // fichier ouvert : au prochain démarrage
+        }
+      } else if (depth < 2 && !(GENRES as readonly string[]).includes(e.name)) walk(full, depth + 1);
     }
   };
   walk(ANALYSIS_DIR, 0);
-  return dirIndex;
-}
-/** Dossier de la vidéo : retrouvé par son numéro, sinon créé à un nom lisible ; un ancien dossier « 1349 » y est déplacé. */
-export function videoDir(v: VideoRow): string {
-  const idx = indexDirs();
-  const known = idx.get(v.id);
-  if (known && fs.existsSync(known)) return known;
-  const acc = db.prepare("SELECT handle FROM accounts WHERE id = ?").get(v.account_id) as { handle: string } | undefined;
-  const dir = path.join(ANALYSIS_DIR, platformLabel(v), clean(acc?.handle ?? "", 40) || "sans compte", `${videoTitle(v)} [${v.id}]`);
-  const old = path.join(ANALYSIS_DIR, String(v.id));
-  try {
-    fs.mkdirSync(path.dirname(dir), { recursive: true });
-    if (fs.existsSync(old) && !fs.existsSync(dir)) {
-      fs.renameSync(old, dir);
-      const src = path.join(dir, "source.mp4");
-      if (fs.existsSync(src)) fs.renameSync(src, path.join(dir, `${videoTitle(v)}.mp4`));
-    }
-  } catch {
-    // fichier ouvert (lecture en cours) : on garde l'ancien dossier pour cette fois
-    if (fs.existsSync(old)) return old;
-  }
-  idx.set(v.id, dir);
-  return dir;
-}
-/** Au démarrage : les anciens dossiers numérotés (« 1349 ») sont rangés tout de suite à leur nom lisible. */
-export function rangerAnciensDossiers(): number {
-  let n = 0;
-  let names: string[] = [];
-  try {
-    names = fs.readdirSync(ANALYSIS_DIR).filter((f) => /^\d+$/.test(f));
-  } catch {
-    return 0;
-  }
-  for (const f of names) {
-    const v = db.prepare("SELECT * FROM videos WHERE id = ?").get(Number(f)) as VideoRow | undefined;
-    if (v && videoDir(v) !== path.join(ANALYSIS_DIR, f)) n++;
-  }
+  for (const g of fs.readdirSync(ANALYSIS_DIR)) if (!(GENRES as readonly string[]).includes(g) && !g.startsWith(".")) rmEmpty(path.join(ANALYSIS_DIR, g));
   return n;
-}
-/** Vidéo de ce dossier : « <titre>.mp4 », ou l'ancien « source.mp4 ». */
-export function videoFileIn(dir: string, v: VideoRow): string {
-  const named = path.join(dir, `${videoTitle(v)}.mp4`);
-  if (fs.existsSync(named)) return named;
-  const old = path.join(dir, "source.mp4");
-  if (fs.existsSync(old)) return old;
-  try {
-    const any = fs.readdirSync(dir).find((f) => /\.mp4$/i.test(f) && !/^frame/i.test(f));
-    if (any) return path.join(dir, any);
-  } catch {
-    // dossier pas encore créé
-  }
-  return named;
 }
 
 /** Fichier mp4 de la vidéo source, téléchargé une fois dans data/analysis/<id>/ (lecteur intégré et analyse). */

@@ -19,6 +19,7 @@ Rehook est un outil personnel de veille TikTok, de recréation (Remotion) et de 
 - Chemins pour l'utilisateur : toujours complets (ex. `E:\REHOOK\data\lanceur.log`).
 
 ## Données
+- Vidéos d'origine rangées par genre, le moins de dossiers possible (Fabrice, 18/12/2026) : `REHOOK-sources\<Genre>\<titre> [n°].mp4` (Nasheeds, Documentaires, Voix masculines, Voix féminines, Autres). Jamais de dossier par vidéo, par plateforme ou par compte.
 - Tout ce qui est relevé (vidéos, comptes, rendus, captures, musiques) vit dans `data/` : à sauvegarder, jamais commité.
 - Les packs de démarrage (`src/server/packs/*.json`) ne contiennent que des comptes vérifiés, avec la date de vérification dans la description.
 
