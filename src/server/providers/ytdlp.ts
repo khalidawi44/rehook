@@ -44,7 +44,7 @@ const cookieArgs = () => {
   return /^(firefox|chrome|edge|brave|opera|vivaldi|chromium|safari)$/.test(b) ? ["--cookies-from-browser", b] : [];
 };
 
-function run(args: string[], timeoutMs: number, onLine?: (l: string) => void): Promise<string> {
+function run(args: string[], timeoutMs: number, onLine?: (l: string) => void, fullOut = false): Promise<string> {
   return ensureYtDlp().then(
     (bin) =>
       new Promise<string>((resolve, reject) => {
@@ -55,7 +55,10 @@ function run(args: string[], timeoutMs: number, onLine?: (l: string) => void): P
         p.stdout.on("data", (d: Buffer) => {
           out += d;
           if (onLine) for (const l of String(d).split(/\r?\n/)) if (l.trim()) onLine(l.trim());
-          if (out.length > 200_000) out = out.slice(-100_000);
+          // Fiche JSON (-J) : on garde TOUT, elle dépasse souvent 200 Ko (sous-titres d'une vidéo longue).
+          // La couper gardait la fin du JSON (« =srv2… », adresse d'un sous-titre) : import illisible (18/12/2026).
+          if (!fullOut && out.length > 200_000) out = out.slice(-100_000);
+          if (out.length > 200_000_000) { p.kill(); reject(new Error("réponse trop grosse")); }
         });
         p.stderr.on("data", (d: Buffer) => {
           err += d;
@@ -89,16 +92,12 @@ type Info = { id?: string; extractor_key?: string; title?: string; description?:
 /** Lit la fiche d'une vidéo (titre, compte, stats) sans la télécharger. */
 export async function fetchGenericVideo(url: string, source = "import"): Promise<CollectedVideo> {
   if (!isHttp(url)) throw new Error("Lien non reconnu : " + url);
-  // yt-dlp écrit parfois autre chose avant le JSON (ex. « =srv2… » quand YouTube change son lecteur, 18/12/2026) :
-  // on ne lit que la ligne qui contient l'objet JSON.
-  const out = await run(["-J", "--no-playlist", "--no-warnings", "--", url], 90_000);
+  const out = await run(["-J", "--no-playlist", "--no-warnings", "--", url], 90_000, undefined, true);
   const line = out.split(/\r?\n/).reverse().find((l) => l.trim().startsWith("{")) ?? out.slice(Math.max(0, out.indexOf("{")));
   let i: Info;
   try {
     i = JSON.parse(line) as Info;
   } catch {
-    // yt-dlp sans doute dépassé par un changement du site : on le fera retélécharger au prochain essai.
-    if (!process.env.YTDLP_PATH) fs.rmSync(BIN, { force: true });
     throw new Error("yt-dlp n'a pas renvoyé les informations de la vidéo (réponse illisible). Réessaie dans un moment, ou mets à jour Rehook.");
   }
   if (!i.id) throw new Error("Aucune vidéo trouvée sur cette page.");
