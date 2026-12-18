@@ -165,7 +165,11 @@ const Verse: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, 
     <AbsoluteFill>
       <Visual v={s.visual} durationF={df} palette={p.palette} dim={0.62} />
       <Brand site={p.site} />
-      <div style={{ position: "absolute", top: 220, left: 0, right: 0, textAlign: "center", fontFamily: FR, fontSize: 40, color: p.palette[1], letterSpacing: 2 }}>
+      {s.onScreen ? (
+        // Accroche écrite pendant le verset d'ouverture (format court, Fabrice 18/12/2026).
+        <div style={{ position: "absolute", top: 160, left: 60, right: 60, textAlign: "center", fontFamily: FR, fontWeight: 800, fontSize: 56, lineHeight: 1.12, color: "#fff", textShadow: "0 6px 30px rgba(0,0,0,.9)" }}>{s.onScreen}</div>
+      ) : null}
+      <div style={{ position: "absolute", top: s.onScreen ? 362 : 220, left: 0, right: 0, textAlign: "center", fontFamily: FR, fontSize: 40, color: p.palette[1], letterSpacing: 2 }}>
         {s.ref}
         {s.reciter ? <div style={{ fontSize: 32, color: "#cfd6f5", marginTop: 8 }}>Récitation : {s.reciter}</div> : null}
       </div>

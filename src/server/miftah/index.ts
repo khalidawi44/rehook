@@ -102,6 +102,11 @@ export const MiftahRequest = z.object({
   scenes: z.array(SceneIn).min(1).max(20),
   question: z.string().min(1),
   next: z.string().default(""),
+  /** « court » (Fabrice, 18/12/2026, après 8 s de visionnage moyen) : le verset dès la première seconde avec une
+   *  accroche écrite, puis les faits, un second verset, la question et la fin. Ni couverture, ni hadith, ni épisode suivant. */
+  format: z.enum(["long", "court"]).default("long"),
+  hook: z.string().default(""),
+  verse2: z.object({ sourate: z.number().int().min(1).max(114), from: z.number().int().min(1), to: z.number().int().min(1), query: z.string().default("") }).optional(),
   palette: z.tuple([z.string(), z.string(), z.string()]).default(["#0b1030", "#e8c766", "#3b46c4"]),
 });
 export type MiftahReq = z.infer<typeof MiftahRequest>;
@@ -817,6 +822,7 @@ async function run(job: MiftahJob) {
 
   step("Verset et récitation", 0.04);
   const verse = await buildVerse(req, dir, rel, log);
+  const verse2 = req.verse2 ? await buildVerse({ ...req, sourate: req.verse2.sourate, from: req.verse2.from, to: req.verse2.to }, dir, rel, log) : null;
 
   step("Voix off", 0.1);
   const segs: MiftahSegment[] = [];
@@ -878,6 +884,20 @@ async function run(job: MiftahJob) {
       : visuals[visuals.length - 1];
   const at = (k: number) => visuals[k % visuals.length];
 
+  const court = req.format === "court";
+  const verseSeg = (v: typeof verse, visual: MiftahVisual, onScreen = ""): MiftahSegment => ({
+    kind: "verse", durationS: v.durationS, text: v.firstTr, onScreen, audio: null, audioParts: v.parts, words: [], visual,
+    verseWords: v.words, translation: v.translation, ref: v.ref, reciter: RECITERS[req.reciter] ?? req.reciter,
+  });
+  if (court) {
+    const v2q = req.verse2?.query.trim() ?? "";
+    const v2Visual = /^https?:\/\//.test(v2q) ? await visualFor(dir, rel, "plan-verset-2", { url: v2q, kind: "video" }, "", log, credits) : visuals[visuals.length - 1];
+    segs.push(verseSeg(verse, verseVisual, req.hook));
+    voiced.forEach(({ s, v }, i) => segs.push({ kind: "scene", durationS: v.durationS + M_GAP, text: stripMarks(s.text), onScreen: s.onScreen || "", audio: relOf(v.file), words: v.words, visual: visuals[i], beats: beatsOf[i] }));
+    if (verse2) segs.push(verseSeg(verse2, v2Visual));
+    segs.push({ kind: "question", durationS: qv.durationS + 1.6, text: stripMarks(req.question), audio: relOf(qv.file), words: [], visual: at(1) });
+    segs.push({ kind: "site", durationS: sv.durationS + 1.8, text: "Lien dans la bio · gratuit, et ça le restera", audio: relOf(sv.file), words: [], visual: at(0) });
+  } else {
   // Couverture : première image de la vidéo (pour la caler comme couverture à la publication).
   segs.push({ kind: "cover", durationS: 1.4, text: "", audio: null, words: [], visual: visuals[0] });
   voiced.forEach(({ s, v }, i) => segs.push({ kind: "scene", durationS: v.durationS + M_GAP, text: stripMarks(s.text), onScreen: s.onScreen || "", audio: relOf(v.file), words: v.words, visual: visuals[i], beats: beatsOf[i] }));
@@ -900,6 +920,7 @@ async function run(job: MiftahJob) {
   segs.push({ kind: "question", durationS: qv.durationS + 1.6, text: stripMarks(req.question), audio: relOf(qv.file), words: [], visual: at(1) });
   if (nv) segs.push({ kind: "next", durationS: nv.durationS + 0.6, text: req.next, onScreen: req.next, audio: relOf(nv.file), words: [], visual: at(3) });
   segs.push({ kind: "site", durationS: sv.durationS + 1.8, text: "Lien dans la bio · gratuit, et ça le restera", audio: relOf(sv.file), words: [], visual: at(0) });
+  }
 
   // Sons : boum à l'ouverture, nappe grave sous la narration, rien pendant le verset, boum sur la fin.
   step("Bruitages graves", 0.55);
@@ -921,14 +942,23 @@ async function run(job: MiftahJob) {
     if (!sc.sfx) return;
     const f = path.join(PUBLIC_DIR, "miftah-sfx", path.basename(sc.sfx));
     if (!fs.existsSync(f)) return log(`bruitage introuvable : ${sc.sfx}`);
-    const k = i + 1; // segment 0 = couverture
+    const k = court ? i + 1 : i + 1; // segment 0 = couverture (long) ou verset d'ouverture (court)
     sounds.push({ file: `miftah-sfx/${path.basename(sc.sfx)}`, startS: starts[k], durationS: Math.max(1, segs[k].durationS), volume: sc.sfxVolume, fadeS: 0.6 });
   });
   if (fond.label !== "aucun") {
     const v = fond.file ? fond.volume : 0.22;
-    // Rien sous le verset récité : le fond s'arrête avant et reprend après.
-    sounds.push({ file: snd.nappe, startS: starts[1], durationS: Math.max(1, starts[vi] - starts[1] - 0.2), volume: v, fadeS: 1.2 });
-    sounds.push({ file: snd.nappe, startS: starts[vi + 1], durationS: Math.max(1, t - starts[vi + 1]), volume: v * 0.9, fadeS: 1.2 });
+    // Rien sous un verset récité : le fond joue sur chaque suite de segments sans verset (ni couverture).
+    let k0 = -1;
+    segs.forEach((sg, k) => {
+      const quiet = sg.kind === "verse" || sg.kind === "cover";
+      if (!quiet && k0 < 0) k0 = k;
+      if ((quiet || k === segs.length - 1) && k0 >= 0) {
+        const end = quiet ? starts[k] - 0.2 : t;
+        sounds.push({ file: snd.nappe, startS: starts[k0], durationS: Math.max(1, end - starts[k0]), volume: v, fadeS: 1.2 });
+        k0 = -1;
+      }
+    });
+    void vi;
   }
 
   const props: MiftahProps = { series: req.series, episode: req.episode, title: req.title, subtitle: req.subtitle, site: "miftahcoran.fr", palette: req.palette, segments: segs, sounds };
