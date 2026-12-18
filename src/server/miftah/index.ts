@@ -1001,7 +1001,14 @@ async function run(job: MiftahJob) {
   });
   fs.renameSync(tmp, out);
   const coverFile = path.join(RENDERS_DIR, base + "-couverture.png");
-  await renderStill({ composition, serveUrl, inputProps: props, frame: 20, output: coverFile, browserExecutable, chromiumOptions: { gl: "angle" } });
+  // Image de couverture à chaque vidéo (Fabrice, 18/12/2026) : en format court la vidéo commence sur le verset,
+  // on fabrique donc une vraie couverture (titre de la série, épisode, sujet) à part.
+  if (court) {
+    const coverSeg = { kind: "cover" as const, durationS: 2, text: "", audio: null, words: [], visual: verseVisual };
+    const cp: MiftahProps = { ...props, segments: [coverSeg, ...props.segments], sounds: [] };
+    const cc = await selectComposition({ serveUrl, id: "Miftah", inputProps: cp, browserExecutable });
+    await renderStill({ composition: cc, serveUrl, inputProps: cp, frame: 20, output: coverFile, browserExecutable, chromiumOptions: { gl: "angle" } });
+  } else await renderStill({ composition, serveUrl, inputProps: props, frame: 20, output: coverFile, browserExecutable, chromiumOptions: { gl: "angle" } });
   job.video = path.basename(out);
   job.cover = path.basename(coverFile);
   const reciterName = RECITERS[req.reciter] ?? req.reciter;
