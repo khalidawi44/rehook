@@ -89,7 +89,18 @@ type Info = { id?: string; extractor_key?: string; title?: string; description?:
 /** Lit la fiche d'une vidéo (titre, compte, stats) sans la télécharger. */
 export async function fetchGenericVideo(url: string, source = "import"): Promise<CollectedVideo> {
   if (!isHttp(url)) throw new Error("Lien non reconnu : " + url);
-  const i = JSON.parse(await run(["-J", "--no-playlist", "--no-warnings", "--", url], 90_000)) as Info;
+  // yt-dlp écrit parfois autre chose avant le JSON (ex. « =srv2… » quand YouTube change son lecteur, 18/12/2026) :
+  // on ne lit que la ligne qui contient l'objet JSON.
+  const out = await run(["-J", "--no-playlist", "--no-warnings", "--", url], 90_000);
+  const line = out.split(/\r?\n/).reverse().find((l) => l.trim().startsWith("{")) ?? out.slice(Math.max(0, out.indexOf("{")));
+  let i: Info;
+  try {
+    i = JSON.parse(line) as Info;
+  } catch {
+    // yt-dlp sans doute dépassé par un changement du site : on le fera retélécharger au prochain essai.
+    if (!process.env.YTDLP_PATH) fs.rmSync(BIN, { force: true });
+    throw new Error("yt-dlp n'a pas renvoyé les informations de la vidéo (réponse illisible). Réessaie dans un moment, ou mets à jour Rehook.");
+  }
   if (!i.id) throw new Error("Aucune vidéo trouvée sur cette page.");
   const platform = (i.extractor_key ?? "web").toLowerCase().replace(/[^a-z0-9]/g, "") || "web";
   const handle = (i.uploader_id ?? i.channel_id ?? i.uploader ?? i.channel ?? platform).replace(/^@/, "").replace(/[^\p{L}\p{N}._-]/gu, "").toLowerCase() || platform;
