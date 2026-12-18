@@ -216,8 +216,7 @@ function spread(text: string, durationS: number, lead = 0.12): Word[] {
 }
 
 /** Lit « Miftah » à la française, sans accent circonflexe qui gêne certaines voix. */
-// « douas » est lu « doigts » par la voix : on lui fait dire « du-as » (vérifié par transcription, 18/12/2026).
-const spoken = (t: string) => t.replace(/\bdou(?:’|')?as\b/gi, "du-as").replace(/Miftâh/g, "Miftah").replace(/miftahcoran\.fr/gi, "miftah coran point f r");
+const spoken = (t: string) => t.replace(/Miftâh/g, "Miftah").replace(/miftahcoran\.fr/gi, "miftah coran point f r");
 
 // ---------- arabe dit en arabe (règle de Fabrice, 14/12/2026) ----------
 // ﷺ, les noms de sourates et tout passage marqué [[affiché|عربي]] sont dits par une voix arabe (R roulé, vraies lettres),
@@ -358,6 +357,22 @@ export async function speakMixed(text: string, voice: MiftahVoice, dir: string, 
 
 export async function speak(text: string, voice: MiftahVoice, dir: string, name: string): Promise<{ file: string; durationS: number; words: Word[] }> {
   fs.mkdirSync(dir, { recursive: true });
+  // « douas » : la voix dit « doigts » (une syllabe) ou « du-as ». Fabrice veut « dou-a » (18/12/2026) :
+  // on fait dire « doux » puis « a », collés sans blanc, dans la même voix.
+  const dm = /\bdou(?:’|')?as?\b/i.exec(text);
+  if (dm && voice !== "elevenlabs" && voice !== "openai") {
+    const a = await speak(text.slice(0, dm.index) + "doux", voice, dir, name + "-d1");
+    const b = await speak("a" + text.slice(dm.index + dm[0].length), voice, dir, name + "-d2");
+    const out = path.join(dir, name + ".mp3");
+    const tr = "silenceremove=start_periods=1:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_threshold=-42dB,areverse";
+    await ffmpeg(["-i", a.file, "-i", b.file, "-filter_complex", `[0:a]${tr},apad=pad_dur=0.04[x];[1:a]${tr},atempo=0.5,apad=pad_dur=0.2[y];[x][y]concat=n=2:v=0:a=1,loudnorm=I=-16:TP=-1.5[o]`, "-map", "[o]", "-ar", "44100", "-b:a", "160k", out]);
+    const da = (await trimmedDuration(a.file)) ?? a.durationS;
+    const da2 = da + 0.04;
+    const words = [...a.words.slice(0, -1), ...(a.words.length ? [{ ...a.words[a.words.length - 1], text: dm[0] }] : []), ...b.words.slice(1).map((w) => ({ ...w, start: w.start + da2, end: w.end + da2 }))];
+    fs.rmSync(a.file, { force: true });
+    fs.rmSync(b.file, { force: true });
+    return { file: out, durationS: (await mediaDuration(out)) ?? da + b.durationS, words };
+  }
   const raw = path.join(dir, name + "-brut");
   const out = path.join(dir, name + ".mp3");
   let words: Word[] = [];
