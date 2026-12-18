@@ -140,6 +140,21 @@ export function videoDir(v: VideoRow): string {
   idx.set(v.id, dir);
   return dir;
 }
+/** Au démarrage : les anciens dossiers numérotés (« 1349 ») sont rangés tout de suite à leur nom lisible. */
+export function rangerAnciensDossiers(): number {
+  let n = 0;
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(ANALYSIS_DIR).filter((f) => /^\d+$/.test(f));
+  } catch {
+    return 0;
+  }
+  for (const f of names) {
+    const v = db.prepare("SELECT * FROM videos WHERE id = ?").get(Number(f)) as VideoRow | undefined;
+    if (v && videoDir(v) !== path.join(ANALYSIS_DIR, f)) n++;
+  }
+  return n;
+}
 /** Vidéo de ce dossier : « <titre>.mp4 », ou l'ancien « source.mp4 ». */
 export function videoFileIn(dir: string, v: VideoRow): string {
   const named = path.join(dir, `${videoTitle(v)}.mp4`);

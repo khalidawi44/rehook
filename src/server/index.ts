@@ -31,7 +31,7 @@ import { discoveryMode, importUrls, log, runCollection, runState, runWatch, sche
 import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, registerCaptureFile, renameCapture, saveCapture, startCaptureConversion, listConvertJobs } from "./captures.js";
-import { ensureSourceFile, lastSourceError, sourceState, videoTitle } from "./recreate/analyze.js";
+import { ensureSourceFile, lastSourceError, rangerAnciensDossiers, sourceState, videoTitle } from "./recreate/analyze.js";
 import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, extractMusicFast, startMerge, getMergeJob, listMergeJobs, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
@@ -450,6 +450,14 @@ const JobOptionsSchema = z.object({
 
 registerMiftah(app);
 registerVoix(app);
+setTimeout(() => {
+  try {
+    const n = rangerAnciensDossiers();
+    if (n) console.log(`[rehook] ${n} dossier(s) de vidéos rangé(s) à leur nom`);
+  } catch (e) {
+    console.warn("[rehook] rangement des vidéos :", (e as Error).message);
+  }
+}, 3000);
 registerEquipe(app);
 
 app.post("/api/recreate", (req, res) => {
