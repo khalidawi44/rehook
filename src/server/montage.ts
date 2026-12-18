@@ -367,10 +367,54 @@ export async function saveMusic(data: Buffer, name: string): Promise<{ file: str
   let n = 1;
   while (fs.existsSync(path.join(MUSIC_DIR, file))) file = `${safe}-${++n}.mp3`;
   try {
-    await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", tmp, "-vn", "-c:a", "libmp3lame", "-b:a", "192k", path.join(MUSIC_DIR, file)]);
+    // Déjà en MP3 : rangé tel quel, sans réencodage (plus rapide, aucune perte).
+    let codec = "";
+    try {
+      codec = (await execFileP(FFPROBE, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", tmp])).stdout.trim();
+    } catch {
+      // réencodage
+    }
+    if (codec === "mp3") await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", tmp, "-vn", "-map", "0:a:0", "-c:a", "copy", path.join(MUSIC_DIR, file)]);
+    else await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", tmp, "-vn", "-c:a", "libmp3lame", "-b:a", "192k", path.join(MUSIC_DIR, file)]);
   } finally {
     fs.rmSync(tmp, { force: true });
   }
+  return { file };
+}
+
+/**
+ * Détacher le son d'une vidéo vers la musique, en quelques secondes (Fabrice, 18/12/2026 : « CapCut le fait en moins de 3 s ») :
+ * le son est COPIÉ tel quel, sans réencodage (AAC → .m4a, Opus/Vorbis → .ogg, MP3 → .mp3), avec un saut direct au début
+ * (-ss avant -i). On ne réencode que si la copie est impossible.
+ */
+export async function extractMusicFast(src: string, name: string, inS = 0, outS = 0): Promise<{ file: string }> {
+  const safe = (name || "son extrait").replace(/[^\p{L}\p{N} _.-]/gu, "").trim().replace(/\.[^.]+$/, "") || "son extrait";
+  let codec = "";
+  try {
+    const { stdout } = await execFileP(FFPROBE, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", src]);
+    codec = stdout.trim().split(/\r?\n/)[0] ?? "";
+  } catch {
+    // on réencodera
+  }
+  if (!codec) throw new Error("Cette vidéo n'a pas de son.");
+  const ext = codec === "aac" ? "m4a" : codec === "mp3" ? "mp3" : codec === "opus" || codec === "vorbis" ? "ogg" : codec === "flac" ? "flac" : "";
+  const seek = [...(inS > 0 ? ["-ss", String(inS)] : []), "-i", src, ...(outS > inS ? ["-t", String(outS - Math.max(0, inS))] : [])];
+  const pick = (e: string) => {
+    let file = `${safe}.${e}`;
+    for (let n = 2; fs.existsSync(path.join(MUSIC_DIR, file)); n++) file = `${safe}-${n}.${e}`;
+    return file;
+  };
+  if (ext) {
+    const file = pick(ext);
+    try {
+      await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", ...seek, "-vn", "-map", "0:a:0", "-c:a", "copy", ...(ext === "m4a" ? ["-movflags", "+faststart"] : []), path.join(MUSIC_DIR, file)]);
+      return { file };
+    } catch {
+      fs.rmSync(path.join(MUSIC_DIR, file), { force: true });
+    }
+  }
+  const file = pick("mp3");
+  await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", ...seek, "-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-q:a", "2", path.join(MUSIC_DIR, file)]);
   return { file };
 }
 

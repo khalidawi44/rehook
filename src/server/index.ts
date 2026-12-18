@@ -32,7 +32,7 @@ import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, registerCaptureFile, renameCapture, saveCapture, startCaptureConversion, listConvertJobs } from "./captures.js";
 import { ensureSourceFile, lastSourceError, sourceState } from "./recreate/analyze.js";
-import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, startMerge, getMergeJob, listMergeJobs, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
+import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, extractMusicFast, startMerge, getMergeJob, listMergeJobs, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
 import { execFile as execFileCb } from "node:child_process";
@@ -931,16 +931,7 @@ app.post(
     if (!file || !fs.existsSync(file)) return void res.status(404).json({ error: "Fichier source introuvable" });
     const inS = Number(req.body?.inS ?? 0);
     const outS = Number(req.body?.outS ?? 0);
-    const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", file, "-vn"];
-    if (inS > 0) args.push("-ss", String(inS));
-    if (outS > inS) args.push("-to", String(outS));
-    const tmp = path.join(RENDERS, `extract-${Date.now()}.mp3`);
-    await promisifyFn(execFileCb)(FFMPEG, [...args, "-c:a", "libmp3lame", "-b:a", "192k", tmp]);
-    try {
-      res.json(await saveMusic(fs.readFileSync(tmp), String(req.body?.name ?? "son extrait")));
-    } finally {
-      fs.rmSync(tmp, { force: true });
-    }
+    res.json(await extractMusicFast(file, String(req.body?.name ?? "son extrait"), inS, outS));
   }),
 );
 
