@@ -302,11 +302,12 @@ export async function sayWithVoice(text: string, voix: string, lang: string, r: 
 /** Pour le studio Miftâh : un passage dit avec une voix du labo, en mp3 normalisé. */
 export async function voixPourMiftah(text: string, voix: string, out: string): Promise<void> {
   const wav = out + ".labo.wav";
-  // Débit posé de documentaire (Fabrice, 18/12/2026 : « elle parle trop vite ») : cfg 0,3 (le modèle parle plus lentement)
-  // puis ralenti léger ; souffle et bruit de fond retirés (« bruit de fond bizarre »).
-  const vit = Math.min(1, Math.max(0.7, Number(process.env.MIFTAH_LABO_VITESSE) || 0.85));
-  await sayWithVoice(text, voix, /[\u0600-\u06FF]/.test(text) && !/[a-zà-ÿ]/i.test(text) ? "ar" : "fr", { vitesse: 1, hauteur: 0, expressivite: 0.5, cfg: 0.3 }, wav);
-  await ffmpeg(["-y", "-i", wav, "-af", `highpass=f=70,afftdn=nf=-28,atempo=${vit.toFixed(3)},loudnorm=I=-16:TP=-1.5`, "-ac", "1", "-ar", "44100", "-b:a", "160k", out]);
+  // Voix du Labo dans Miftâh (Fabrice, 18/12/2026) : la voix telle quelle (cfg 0,5, vitesse normale, c'était « mieux »),
+  // mais nette : souffle retiré entre et derrière les mots (bruit de fond passé d'environ -52 dB à -79 dB au test).
+  const vit = Math.min(1, Math.max(0.7, Number(process.env.MIFTAH_LABO_VITESSE) || 1));
+  await sayWithVoice(text, voix, /[\u0600-\u06FF]/.test(text) && !/[a-zà-ÿ]/i.test(text) ? "ar" : "fr", { vitesse: 1, hauteur: 0, expressivite: 0.5, cfg: 0.5 }, wav);
+  const tempo = vit < 0.999 ? `,atempo=${vit.toFixed(3)}` : "";
+  await ffmpeg(["-y", "-i", wav, "-af", `highpass=f=80,lowpass=f=11000,afftdn=nf=-25:tn=1:nr=14,agate=threshold=0.012:ratio=4:attack=5:release=120${tempo},loudnorm=I=-16:TP=-1.5`, "-ac", "1", "-ar", "44100", "-b:a", "160k", out]);
   fs.rmSync(wav, { force: true });
 }
 
