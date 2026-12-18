@@ -9,6 +9,9 @@ Rehook est un outil personnel de veille TikTok, de recréation (Remotion) et de 
 - Pas de leaks ni de contenu pré-sortie non officiel de GTA 6 dans les visuels, scripts ou posts générés.
 - Les textes affichés se lisent comme écrits par un humain : jamais de tiret long « — » ni moyen « – » (virgule, deux-points ou tiret simple), pas de formules creuses, aucune mention d'une IA. Contrôle : `grep -rn "[—–]" src` sur les chaînes ajoutées.
 
+## Labo des voix (Fabrice, 18/12/2026)
+- Onglet « 🗣️ Voix » : Fabrice importe des voix (tonalités) et s'en sert pour faire dire des commentaires sur les vidéos. Toute voix importée doit rester utilisable dans le studio Miftâh (labo:<id>) et chaque création va dans data/public/miftah-voix.
+
 ## Code
 - Branche de travail : `main` (le lanceur Windows `launch.ps1` et la mise à jour depuis l'outil suivent la branche courante du clone).
 - Avant chaque push : `npx tsc --noEmit -p .` et `npm run build` passent ; les exports ffmpeg nouveaux sont testés sur une vraie vidéo (`data/renders`).

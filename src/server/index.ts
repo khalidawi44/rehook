@@ -55,6 +55,7 @@ import { voiceProvider } from "./recreate/voice.js";
 import { COVERS_DIR, LEGACY_RENDERS_DIR, PUBLIC_DIR, RENDERS_DIR, ROOT } from "./paths.js";
 import { authEnabled, installAuth } from "./auth.js";
 import { CLIPS_DIR as MIFTAH_CLIPS, miftahJobs, registerMiftah } from "./miftah/index.js";
+import { registerVoix } from "./voix/index.js";
 import { registerEquipe } from "./miftah/equipe.js";
 import { autoExitEnabled, busy, installLifecycle } from "./lifecycle.js";
 import { applyUpdate, checkUpdate, scheduleUpdateChecks, updatable, updateState } from "./update.js";
@@ -449,6 +450,7 @@ const JobOptionsSchema = z.object({
 });
 
 registerMiftah(app);
+registerVoix(app);
 registerEquipe(app);
 
 app.post("/api/recreate", (req, res) => {

@@ -16,6 +16,7 @@ import { renderMedia, renderStill, selectComposition } from "@remotion/renderer"
 import { DATA_DIR, PUBLIC_DIR, RENDERS_DIR } from "../paths.js";
 import { FFMPEG, ffmpeg, mediaDuration } from "../media.js";
 import { getBundle } from "../recreate/render.js";
+import { listModeles, voixPourMiftah } from "../voix/index.js";
 import { pexelsSearch, pixabaySearch, type StockVideo } from "../recreate/stock.js";
 import { M_GAP, type MiftahProps, type MiftahSegment, type MiftahSound, type MiftahVisual } from "../../video/miftahTypes.js";
 import type { Word } from "../../video/types.js";
@@ -67,7 +68,7 @@ export const IMPORT_KEYS = ["verset", "question", "hadith", "suite", "site"] as 
 export const VOIX_DIR = path.join(PUBLIC_DIR, "miftah-voix");
 /** Clips des vidéos Miftâh. MIFTAH_CLIPS_DIR dans .env pour les mettre sur un autre disque (17/12/2026 : F:\\Paysages). */
 export const CLIPS_DIR = process.env.MIFTAH_CLIPS_DIR || path.join(PUBLIC_DIR, "miftah-clips");
-export type MiftahVoice = keyof typeof VOICES | "grand-pere-doux";
+export type MiftahVoice = keyof typeof VOICES | "grand-pere-doux" | `labo:${string}`;
 
 // Mots qui signalent un être vivant à l'écran (personnes, animaux) : clip écarté d'office.
 const LIVING = /\b(astronaut|astronauts|crew|people|person|man|woman|men|women|child|children|kid|interview|briefing|conference|press|speaks|speaker|talks|scientist|engineer|engineers|team|employee|students|student|portrait|face|hands?|animal|animals|bird|birds|fish|dog|cat|monkey|mouse|mice|insect|plant workers|spacewalk|eva|meeting|ceremony|award|visit|visitors|tour|presentation|lecture|launch party|crowd|public|family|director|administrator|says|explains|mules?|horses?|cows?|sheep|camels?|goats?|whales?|dolphins?|turtles?|penguins?|bears?|wildlife|this week|news|host|anchor|reporter|b-roll: (?:pack|team|crew)|pilot|pilots|researchers?|volunteers?|selfie)\b/i;
@@ -88,7 +89,8 @@ export const MiftahRequest = z.object({
   episode: z.number().int().min(1).default(1),
   title: z.string().min(1),
   subtitle: z.string().default(""),
-  voice: z.enum(["naturelle", "naturelle-posee", "henri", "elevenlabs", "openai", "grand-pere", "grand-pere-doux", "tom"]).default("naturelle"),
+  /** Voix de base, ou « labo:<id> » : une voix importée dans le labo des voix (clonée sur le PC). */
+  voice: z.string().refine((v) => v in VOICES || v === "grand-pere-doux" || /^labo:[a-z0-9-]+$/.test(v), "voix inconnue").default("naturelle") as unknown as z.ZodType<MiftahVoice>,
   /** Voix importées : clé (scene-1…, verset, question, hadith, suite, site) vers un fichier de data/public/miftah-voix. */
   imports: z.record(z.string(), z.string()).default({}),
   /** Fond sonore sans musique : "auto" (change à chaque épisode), un fichier, "sourate:<récitateur>:<n°>" ou "aucun". */
@@ -362,6 +364,13 @@ export async function speakMixed(text: string, voice: MiftahVoice, dir: string, 
 
 export async function speak(text: string, voice: MiftahVoice, dir: string, name: string): Promise<{ file: string; durationS: number; words: Word[] }> {
   fs.mkdirSync(dir, { recursive: true });
+  if (voice.startsWith("labo:")) {
+    // Voix du labo (échantillon importé par Fabrice, clonée sur le PC).
+    const out = path.join(dir, name + ".mp3");
+    await voixPourMiftah(text.replace(/\bdou(?:’|')?as?\b/gi, "dou'a"), voice.slice(5), out);
+    const d = (await mediaDuration(out)) ?? 3;
+    return { file: out, durationS: d, words: spread(text, d) };
+  }
   // « douas » : la voix dit « doigts » (une syllabe) ou « du-as ». Fabrice veut « dou-a » (18/12/2026) :
   // on fait dire « doux » puis « a », collés sans blanc, dans la même voix.
   const dm = /\bdou(?:’|')?as?\b/i.exec(text);
@@ -1108,7 +1117,7 @@ async function draft(input: { subject: string; series: string; episode: number; 
 // ---------- routes ----------
 export function registerMiftah(app: Express) {
   app.get("/api/miftah/presets", async (_req, res) => {
-    res.json({ voices: VOICES, reciters: RECITERS, hadith: HADITH, rubberband: await hasRubberband(), piper: Boolean(process.env.PIPER_MODEL), miftahDir: MIFTAH_DIR || null, claude: Boolean(process.env.ANTHROPIC_API_KEY) });
+    res.json({ voices: { ...VOICES, ...Object.fromEntries(listModeles().map((m) => [`labo:${m.id}`, `Ma voix : ${m.name}`])) }, reciters: RECITERS, hadith: HADITH, rubberband: await hasRubberband(), piper: Boolean(process.env.PIPER_MODEL), miftahDir: MIFTAH_DIR || null, claude: Boolean(process.env.ANTHROPIC_API_KEY) });
   });
   app.get("/api/miftah/sourate/:n", async (req, res) => {
     try {

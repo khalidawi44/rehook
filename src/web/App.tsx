@@ -9,6 +9,7 @@ import { IdeasPanel } from "./components/IdeasPanel";
 import { FeedPanel } from "./components/FeedPanel";
 import { ChannelSwitcher } from "./components/ChannelSwitcher";
 import { StudioPanel } from "./components/StudioPanel";
+import { VoixPanel } from "./components/VoixPanel";
 import { MiftahPanel } from "./components/MiftahPanel";
 import { EquipePanel } from "./components/EquipePanel";
 import { HomePanel } from "./components/HomePanel";
@@ -23,7 +24,7 @@ import { AccountsPanel } from "./components/AccountsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { ImportModal } from "./components/ImportModal";
 
-type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio" | "home" | "imports" | "miftah" | "equipe";
+type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio" | "home" | "imports" | "miftah" | "equipe" | "voix";
 
 const PERIODS = [
   { k: "24h", l: "24 h" },
@@ -375,6 +376,9 @@ export const App: React.FC = () => {
           <TabBtn hidden={IS_STATIC} active={tab === "miftah"} onClick={() => setTab("miftah")}>
             🌙 Miftâh
           </TabBtn>
+          <TabBtn hidden={IS_STATIC} active={tab === "voix"} onClick={() => setTab("voix")}>
+            🗣️ Voix
+          </TabBtn>
           <TabBtn hidden={IS_STATIC} active={tab === "equipe"} onClick={() => setTab("equipe")}>
             🤝 Équipe
           </TabBtn>
@@ -540,6 +544,7 @@ export const App: React.FC = () => {
         {tab === "recorder" ? <RecorderPanel notify={notify} /> : null}
         {tab === "studio" ? <StudioPanel notify={notify} /> : null}
         {tab === "miftah" ? <MiftahPanel notify={notify} /> : null}
+        {tab === "voix" ? <VoixPanel notify={notify} /> : null}
         {tab === "equipe" ? <EquipePanel notify={notify} /> : null}
         {tab === "imports" ? <ImportsPanel notify={notify} onChanged={loadStats} onOpenVideo={(id) => api.video(id).then((v) => setDetail(v)).catch((e: Error) => notify(e.message))} /> : null}
         {tab === "home" ? (

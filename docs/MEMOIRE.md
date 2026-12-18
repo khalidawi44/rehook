@@ -221,3 +221,12 @@ Côté code :
 - 18/12/2026 : Fabrice refuse le nachid « Aqwâluna » étouffé (« vroom vroom inaudible »). Il veut un fond émotionnel, voix plutôt aiguës, même féminines, qui fredonnent. Nouveau fond : data/public/miftah-fonds/fond-choeur-fredonne-cc0.mp3 (blackbar, Freesound 508721 + 508724, CC0, petit chœur de femmes étiré, sans paroles ni instrument). Ne plus étouffer un fond au passe-bas.
 - 18/12/2026 : règle de Fabrice : une image de couverture livrée avec chaque vidéo (à insérer à la publication). Format court : couverture rendue à part (code  dans index.ts).
 - 18/12/2026 : épisode 4 (les nuages) fait au format court : Ar-Ra'd 13:12 en ouverture, Adh-Dhâriyât 51:1-2 en second verset, éclairs vus de l'ISS ; fond « nasheed-emotional-humming.mp3 » choisi par Fabrice (YouTube @abalmamun, EuJEnV41ZT4, droits non vérifiés). Piège : un ancien serveur Rehook resté sur le port 3011 recevait les rendus avec un bundle supprimé (« index.html does not exist ») : tuer tous les serveurs (pkill -9) avant d'en relancer un. Dans l'espace de travail du PC, ffmpeg n'a plus accès au réseau : télécharger avec yt-dlp puis couper en local.
+
+## Labo des voix (18/12/2026)
+- Onglet « 🗣️ Voix » de Rehook (src/web/components/VoixPanel.tsx, serveur src/server/voix/index.ts, moteur tools/voix-clone.py).
+- Mes voix : importer un fichier ou enregistrer au micro (10 à 20 s, une seule voix) ; rangées dans data/voix/modeles/<id>/ref.wav.
+- Faire dire un texte : voix importée (copie Chatterbox, fr/ar/en, expression) ou voix de base Edge (Rémy, Henri, Vivienne, Denise, Hamed, Zariyah) ; vitesse 0,7 à 1,4, hauteur -6 à +6 demi-tons.
+- Changer la voix d'un enregistrement (Chatterbox VC) : garde les mots et le ton, prend le timbre choisi.
+- Créations : data/public/miftah-voix (mp3 + json), donc visibles dans les voix importées du studio Miftâh ; chaque voix importée est aussi proposée comme voix de narration Miftâh (« Ma voix : … », valeur labo:<id>).
+- Moteur : bouton « Installer le moteur de voix » (venv + pip chatterbox-tts, plusieurs Go) dans data/voix-env, ou ailleurs avec VOIX_ENV_DIR dans .env (ex. F:). Il faut Python 3.11 sur le PC. Sur processeur : 20 à 40 s par phrase.
+- Testé dans le conteneur : voix de base, import d'échantillon, copie de voix (texte reconnu par whisper), page sans erreur.
