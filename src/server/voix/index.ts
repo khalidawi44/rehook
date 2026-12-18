@@ -10,6 +10,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { DATA_DIR, PUBLIC_DIR, ROOT } from "../paths.js";
 import { ffmpeg, mediaDuration } from "../media.js";
+import { MUSIC_DIR } from "../montage.js";
 
 export const MODELES_DIR = path.join(DATA_DIR, "voix", "modeles");
 export const CREATIONS_DIR = path.join(PUBLIC_DIR, "miftah-voix");
@@ -30,7 +31,7 @@ const SCRIPT = path.join(ROOT, "tools", "voix-clone.py");
 const WIN = process.platform === "win32";
 
 export type Modele = { id: string; name: string; createdAt: number; durationS: number; sample: string };
-export type VoixJob = { id: number; kind: "creation" | "conversion" | "installation"; status: "en cours" | "terminé" | "erreur"; progress: number; step: string; log: string[]; result?: { name: string; url: string; durationS: number }; error?: string; createdAt: number };
+export type VoixJob = { id: number; kind: "creation" | "conversion" | "installation" | "modele"; modele?: Modele; status: "en cours" | "terminé" | "erreur"; progress: number; step: string; log: string[]; result?: { name: string; url: string; durationS: number }; error?: string; createdAt: number };
 
 /** Voix de base, sans échantillon : voix Edge (gratuites, immédiates). */
 export const BASE_VOICES: Record<string, { label: string; v: string }> = {
@@ -172,6 +173,58 @@ async function addModele(name: string, buf: Buffer): Promise<Modele> {
   return m;
 }
 
+/**
+ * Nouvelle voix à partir d'un son quelconque (documentaire, piste détachée dans le Montage) :
+ * on prend le passage choisi (40 s au plus), on retire la musique et les bruits derrière la voix
+ * (Demucs, installé dans le moteur au premier usage), puis on en fait un échantillon de voix.
+ */
+const ISOLER = path.join(ROOT, "tools", "voix-isoler.py");
+async function ensureDemucs(py: string, j: VoixJob) {
+  try {
+    await run(py, ["-c", "import demucs, soundfile"], j);
+  } catch {
+    j.step = "Installation de l'outil qui sépare la voix de la musique (une seule fois)";
+    await run(py, ["-m", "pip", "install", "demucs", "soundfile"], j);
+  }
+}
+export async function modeleDepuisSon(src: string, name: string, o: { debut: number; fin: number; isoler: boolean }, j: VoixJob): Promise<Modele> {
+  const tmp = path.join(ENV_DIR, "tmp");
+  fs.mkdirSync(tmp, { recursive: true });
+  const cut = path.join(tmp, `voix-${j.id}-passage.wav`);
+  const voc = path.join(tmp, `voix-${j.id}-voix.wav`);
+  try {
+    const debut = Math.max(0, o.debut || 0);
+    const len = o.fin > debut ? Math.min(40, o.fin - debut) : 40;
+    j.step = "Découpe du passage";
+    j.progress = 0.05;
+    await ffmpeg(["-y", "-ss", String(debut), "-i", src, "-t", String(len), "-vn", "-ac", "2", "-ar", "44100", cut]);
+    let use = cut;
+    if (o.isoler) {
+      const py = enginePython();
+      if (!py) throw new Error("Pour garder seulement la voix, il faut le moteur de voix : onglet Voix, bouton « Installer le moteur de voix ».");
+      await ensureDemucs(py, j);
+      j.step = "Séparation de la voix et de la musique";
+      j.progress = 0.15;
+      await run(py, [ISOLER, cut, voc], j, (l) => {
+        const m = /^PROGRESS (\d+)\/(\d+)/.exec(l);
+        if (m) j.progress = 0.15 + 0.75 * (Number(m[1]) / Math.max(1, Number(m[2])));
+      });
+      use = voc;
+    }
+    j.step = "Préparation de l'échantillon";
+    j.progress = 0.95;
+    const m = await addModele(name, fs.readFileSync(use));
+    j.modele = m;
+    j.progress = 1;
+    j.status = "terminé";
+    j.step = `Voix « ${m.name} » ajoutée`;
+    return m;
+  } finally {
+    fs.rmSync(cut, { force: true });
+    fs.rmSync(voc, { force: true });
+  }
+}
+
 // ---------- créations ----------
 type Reglages = { vitesse: number; hauteur: number; expressivite: number };
 /** Vitesse (0,7 à 1,4) et hauteur (en demi-tons, -6 à +6) sans changer le reste de la voix. */
@@ -275,10 +328,35 @@ export function registerVoix(app: Express) {
   app.post("/api/voix/modeles", express.raw({ type: () => true, limit: "200mb" }), async (req, res) => {
     try {
       if (!Buffer.isBuffer(req.body) || !req.body.length) throw new Error("Fichier vide");
-      res.json({ modele: await addModele(String(req.query.name || "Ma voix"), req.body) });
+      const name = String(req.query.name || "Ma voix");
+      const debut = Number(req.query.debut) || 0;
+      const fin = Number(req.query.fin) || 0;
+      // Fichier simple (enregistrement au micro, échantillon propre) : tout de suite.
+      if (req.query.isoler !== "1" && !debut && !fin) return void res.json({ modele: await addModele(name, req.body) });
+      // Documentaire, vidéo, son avec musique : passage choisi, voix isolée, en tâche.
+      const j = newJob("modele", "Réception du fichier");
+      const src = path.join(ENV_DIR, "tmp", `voix-${j.id}-source`);
+      fs.mkdirSync(path.dirname(src), { recursive: true });
+      fs.writeFileSync(src, req.body);
+      void modeleDepuisSon(src, name, { debut, fin, isoler: req.query.isoler === "1" }, j)
+        .catch((e) => { j.status = "erreur"; j.error = (e as Error).message; })
+        .finally(() => fs.rmSync(src, { force: true }));
+      res.json({ id: j.id });
     } catch (e) {
       res.status(400).json({ error: (e as Error).message });
     }
+  });
+  /** Depuis le Montage : un son de la piste son (fichier de la musique), entre debut et fin, devient une voix. */
+  app.post("/api/voix/modeles/depuis-son", (req, res) => {
+    const b = (req.body ?? {}) as { file?: string; debut?: number; fin?: number; name?: string; isoler?: boolean };
+    const src = path.join(MUSIC_DIR, path.basename(String(b.file ?? "")));
+    if (!b.file || !fs.existsSync(src)) return void res.status(400).json({ error: "Son introuvable dans la musique de Rehook" });
+    const j = newJob("modele", "Préparation");
+    void modeleDepuisSon(src, String(b.name || "Voix du montage"), { debut: Number(b.debut) || 0, fin: Number(b.fin) || 0, isoler: b.isoler !== false }, j).catch((e) => {
+      j.status = "erreur";
+      j.error = (e as Error).message;
+    });
+    res.json({ id: j.id });
   });
   app.get("/api/voix/modeles/:id/echantillon", (req, res) => {
     const f = modeleRef(req.params.id);

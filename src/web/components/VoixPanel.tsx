@@ -17,6 +17,13 @@ const card = "rounded-2xl border border-zinc-800 bg-zinc-950/60 p-4";
 const LANGS: [string, string][] = [["fr", "Français"], ["ar", "Arabe"], ["en", "Anglais"]];
 const READ_ME = "Bismillah. Je lis ce texte calmement, avec ma voix naturelle, pour que Rehook apprenne à parler comme moi. Les montagnes, la pluie et les étoiles sont des signes pour ceux qui réfléchissent.";
 
+/** « 1:23 », « 83 » ou « 1:02:03 » en secondes. */
+function secs(v: string): number {
+  const p = v.trim().replace(",", ".").split(":").map(Number);
+  if (!v.trim() || p.some((x) => Number.isNaN(x))) return 0;
+  return p.reduce((a, x) => a * 60 + x, 0);
+}
+
 async function j<T>(r: Promise<Response>): Promise<T> {
   const res = await r;
   const d = await res.json().catch(() => ({}));
@@ -96,13 +103,33 @@ export const VoixPanel: React.FC<{ notify: (m: string) => void }> = ({ notify })
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const upload = async (blob: Blob, name: string) => {
+  const [isoler, setIsoler] = useState(true);
+  const [debut, setDebut] = useState("");
+  const [fin, setFin] = useState("");
+  const [modeleJobId, setModeleJobId] = useState<number | null>(null);
+  const modeleJob = useJob(modeleJobId, (x) => {
+    if (x.status === "terminé") notify(x.step);
+    setNewName("");
+    load();
+  });
+  const upload = async (blob: Blob, name: string, fichier: boolean) => {
     setBusy(true);
     try {
-      await j(fetch(`/api/voix/modeles?name=${encodeURIComponent(name || "Ma voix")}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: blob }));
-      notify(`Voix « ${name || "Ma voix"} » ajoutée`);
-      setNewName("");
-      load();
+      const q = new URLSearchParams({ name: name || "Ma voix" });
+      if (fichier) {
+        if (isoler) q.set("isoler", "1");
+        const d = secs(debut);
+        const f = secs(fin);
+        if (d) q.set("debut", String(d));
+        if (f) q.set("fin", String(f));
+      }
+      const r = await j<{ id?: number; modele?: Modele }>(fetch(`/api/voix/modeles?${q}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: blob }));
+      if (r.id) setModeleJobId(r.id);
+      else {
+        notify(`Voix « ${name || "Ma voix"} » ajoutée`);
+        setNewName("");
+        load();
+      }
     } catch (e) {
       notify((e as Error).message);
     } finally {
@@ -124,7 +151,7 @@ export const VoixPanel: React.FC<{ notify: (m: string) => void }> = ({ notify })
       r.ondataavailable = (e) => e.data.size && parts.push(e.data);
       r.onstop = () => {
         s.getTracks().forEach((t) => t.stop());
-        upload(new Blob(parts, { type: r.mimeType }), newName || "Ma voix enregistrée");
+        upload(new Blob(parts, { type: r.mimeType }), newName || "Ma voix enregistrée", false);
       };
       r.start();
       setRec({ r, t0: Date.now() });
@@ -231,9 +258,25 @@ export const VoixPanel: React.FC<{ notify: (m: string) => void }> = ({ notify })
           )}
           <input ref={fileRef} type="file" accept="audio/*,video/*" hidden onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) upload(f, newName || f.name.replace(/\.[^.]+$/, ""));
+            if (f) upload(f, newName || f.name.replace(/\.[^.]+$/, ""), true);
             e.target.value = "";
           }} />
+        </div>
+        <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 text-sm">
+          <div className="font-semibold">Voix prise dans un documentaire, une vidéo ou un son avec musique</div>
+          <label className="mt-2 flex items-center gap-2">
+            <input type="checkbox" className="h-4 w-4 accent-amber-400" checked={isoler} onChange={(e) => setIsoler(e.target.checked)} />
+            Garder seulement la voix (retire la musique et les bruits derrière)
+          </label>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span>Passage où la voix parle seule : de</span>
+            <input className="w-20 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1" placeholder="1:20" value={debut} onChange={(e) => setDebut(e.target.value)} />
+            <span>à</span>
+            <input className="w-20 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1" placeholder="1:45" value={fin} onChange={(e) => setFin(e.target.value)} />
+            <span className="text-xs text-zinc-500">vide : le début du fichier. 40 s au plus sont gardées.</span>
+          </div>
+          <div className="mt-1 text-xs text-zinc-500">Ces réglages servent pour « Importer un fichier ». Depuis le Montage : clique sur un son de la piste son, puis « 🗣️ Ajouter aux voix ».</div>
+          <Progress job={modeleJob} />
         </div>
         {rec ? <div className="mt-2 rounded-lg bg-zinc-900 p-3 text-sm text-zinc-200">Lis ce texte à voix haute, calmement (15 à 20 s) : <i>« {READ_ME} »</i></div> : null}
         {busy ? <div className="mt-2 text-sm text-amber-300">Préparation de l'échantillon…</div> : null}

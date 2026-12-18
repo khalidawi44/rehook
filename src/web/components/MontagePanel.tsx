@@ -1226,6 +1226,33 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
       setMusicBusy(false);
     }
   };
+  /** Ajouter aux voix (Fabrice, 18/12/2026) : le passage du son (début → fin dans le son) devient une voix du Labo des voix,
+   * musique et bruits retirés, utilisable pour faire dire des textes et dans le studio Miftâh. */
+  const [voixBusy, setVoixBusy] = useState("");
+  const soundToVoice = async (x: TSound) => {
+    const name = window.prompt("Nom de cette voix (elle s'ajoute dans l'onglet Voix et dans le studio Miftâh)", x.name.replace(/^son de /, "").slice(0, 40));
+    if (!name) return;
+    setVoixBusy("Envoi…");
+    try {
+      const r = await fetch("/api/voix/modeles/depuis-son", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file: x.file, debut: x.inS, fin: x.outS, name, isoler: true }) });
+      const d = (await r.json()) as { id?: number; error?: string };
+      if (!r.ok || !d.id) throw new Error(d.error || "Envoi refusé");
+      for (;;) {
+        await new Promise((ok) => setTimeout(ok, 1500));
+        const jb = (await (await fetch(`/api/voix/jobs/${d.id}`)).json()) as { status: string; step: string; progress: number; error?: string };
+        if (jb.status === "erreur") throw new Error(jb.error || "Échec");
+        if (jb.status === "terminé") {
+          notify(`${jb.step} : elle est dans l'onglet 🗣️ Voix et dans les voix du studio Miftâh.`);
+          break;
+        }
+        setVoixBusy(`${Math.round(jb.progress * 100)} %`);
+      }
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setVoixBusy("");
+    }
+  };
   /** Fusionner : le morceau sélectionné et le suivant deviennent une seule vidéo (rangée dans Enregistrements). */
   const mergeWithNext = async () => {
     const id = picked?.kind === "clip" ? picked.id : sel;
@@ -2122,6 +2149,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
                           <Field label="Fondu entrée (s)"><input type="number" step="0.5" min={0} value={x.fadeInS} onChange={(e) => updateSound(x.id, { fadeInS: Math.max(0, Number(e.target.value)) })} className={inputCls} /></Field>
                           <Field label="Fondu sortie (s)"><input type="number" step="0.5" min={0} value={x.fadeOutS} onChange={(e) => updateSound(x.id, { fadeOutS: Math.max(0, Number(e.target.value)) })} className={inputCls} /></Field>
                           <button onClick={() => updateSound(x.id, { start: Math.round(head * 100) / 100 })} className="mt-5 rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">Placer à la barre rouge</button>
+                          <button onClick={() => soundToVoice(x)} disabled={Boolean(voixBusy)} title="Garde seulement la voix de ce passage (musique retirée) et l'ajoute aux voix pour créer des vidéos. Coupe d'abord le son pour ne garder qu'un passage où la voix parle seule (10 à 40 s)." className="mt-5 rounded-lg border border-amber-600 px-2 py-1 text-xs text-amber-300 hover:bg-amber-950 disabled:opacity-50">{voixBusy ? `🗣️ Voix ${voixBusy}` : "🗣️ Ajouter aux voix"}</button>
                           <div className="mt-5 flex gap-1">
                             <button onClick={duplicatePicked} className="flex-1 rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">⧉ Dupliquer</button>
                             <button onClick={remove} className="flex-1 rounded-lg border border-red-900 px-2 py-1 text-xs text-red-300 hover:bg-red-950">Supprimer</button>
@@ -2449,6 +2477,7 @@ export const MontagePanel: React.FC<{ notify: (m: string) => void }> = ({ notify
               {picked.kind !== "zone" && picked.kind !== "music" ? <button onClick={duplicatePicked} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700" title="Ctrl+D">⧉ Dupliquer</button> : null}
               {picked.kind === "zone" ? <span className="text-zinc-400">Étire-la ou glisse-la au-delà du morceau : elle traverse les morceaux suivants.</span> : null}
               {picked.kind === "sound" ? <button onClick={splitAtHead} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700" title="S">✂ Couper ici</button> : null}
+              {picked.kind === "sound" ? <button onClick={() => { const x = sounds.find((y) => y.id === picked.id); if (x) soundToVoice(x); }} disabled={Boolean(voixBusy)} title="Garde seulement la voix de ce passage et l'ajoute aux voix pour créer des vidéos" className="rounded border border-amber-600 px-1.5 text-amber-300 hover:bg-amber-950 disabled:opacity-50">{voixBusy ? `🗣️ Voix ${voixBusy}` : "🗣️ Ajouter aux voix"}</button> : null}
               {picked.kind === "clip" && clips.findIndex((c) => c.uid === picked.id) < clips.length - 1 ? <button onClick={mergeWithNext} disabled={mergeBusy} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700 disabled:opacity-50">{mergeBusy ? `Fusion ${Math.round(mergePct * 100)} %` : "🔗 Fusionner avec le suivant"}</button> : null}
               {picked.kind === "clip" ? <button onClick={() => { const c = clips.find((x) => x.uid === picked.id); if (c) detachAudio(c); }} disabled={musicBusy} className="rounded border border-zinc-600 px-1.5 hover:bg-zinc-700 disabled:opacity-50">🔊 Détacher le son</button> : null}
               <button onClick={remove} className="rounded border border-red-900 px-1.5 text-red-300 hover:bg-red-950" title="Suppr">Supprimer</button>
