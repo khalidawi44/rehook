@@ -7,7 +7,7 @@ import path from "node:path";
 import { DATA_DIR } from "../paths.js";
 import { ffmpeg, mediaDuration } from "../media.js";
 import { fetchTikTokAsset, fetchTikTokVideoDetail } from "../providers/tiktok-page.js";
-import type { VideoRow } from "../db.js";
+import { db, type VideoRow } from "../db.js";
 
 export type SourceAnalysis = {
   frames: string[]; // chemins absolus des images clés
@@ -73,6 +73,88 @@ async function whisper(audioFile: string, language: string | undefined, log: (l:
   }
 }
 
+// ---------- Rangement lisible (Fabrice, 18/12/2026) ----------
+// Avant : F:\REHOOK-sources\1349\source.mp4. Maintenant :
+// F:\REHOOK-sources\YouTube\fkj1\Terre Sous Influence [1349]\Terre Sous Influence.mp4
+// Le numéro entre crochets reste la clé : on retrouve toujours le dossier, même si le titre change.
+const clean = (t: string, max = 70) =>
+  (t || "")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/#\S+/g, "")
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max)
+    .replace(/[. ]+$/, "");
+const PLATFORMS: Record<string, string> = { tiktok: "TikTok", youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", twitter: "X", x: "X", vimeo: "Vimeo", dailymotion: "Dailymotion" };
+function platformLabel(v: VideoRow): string {
+  const p = (v.platform || "").toLowerCase();
+  if (PLATFORMS[p]) return PLATFORMS[p];
+  const host = /^https?:\/\/(?:www\.|m\.)?([^/.]+)/i.exec(v.url ?? "")?.[1]?.toLowerCase() ?? "";
+  if (host === "youtu") return "YouTube";
+  return PLATFORMS[host] ?? (clean(host, 30) || "Autres");
+}
+export function videoTitle(v: VideoRow): string {
+  return clean(v.caption, 60) || clean(v.external_id, 40) || `video ${v.id}`;
+}
+let dirIndex: Map<number, string> | null = null;
+function indexDirs(): Map<number, string> {
+  if (dirIndex) return dirIndex;
+  dirIndex = new Map();
+  const walk = (d: string, depth: number) => {
+    let ents: fs.Dirent[] = [];
+    try {
+      ents = fs.readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of ents) {
+      if (!e.isDirectory()) continue;
+      const m = /\[(\d+)\]$/.exec(e.name);
+      if (m) dirIndex!.set(Number(m[1]), path.join(d, e.name));
+      else if (depth < 2) walk(path.join(d, e.name), depth + 1);
+    }
+  };
+  walk(ANALYSIS_DIR, 0);
+  return dirIndex;
+}
+/** Dossier de la vidéo : retrouvé par son numéro, sinon créé à un nom lisible ; un ancien dossier « 1349 » y est déplacé. */
+export function videoDir(v: VideoRow): string {
+  const idx = indexDirs();
+  const known = idx.get(v.id);
+  if (known && fs.existsSync(known)) return known;
+  const acc = db.prepare("SELECT handle FROM accounts WHERE id = ?").get(v.account_id) as { handle: string } | undefined;
+  const dir = path.join(ANALYSIS_DIR, platformLabel(v), clean(acc?.handle ?? "", 40) || "sans compte", `${videoTitle(v)} [${v.id}]`);
+  const old = path.join(ANALYSIS_DIR, String(v.id));
+  try {
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    if (fs.existsSync(old) && !fs.existsSync(dir)) {
+      fs.renameSync(old, dir);
+      const src = path.join(dir, "source.mp4");
+      if (fs.existsSync(src)) fs.renameSync(src, path.join(dir, `${videoTitle(v)}.mp4`));
+    }
+  } catch {
+    // fichier ouvert (lecture en cours) : on garde l'ancien dossier pour cette fois
+    if (fs.existsSync(old)) return old;
+  }
+  idx.set(v.id, dir);
+  return dir;
+}
+/** Vidéo de ce dossier : « <titre>.mp4 », ou l'ancien « source.mp4 ». */
+export function videoFileIn(dir: string, v: VideoRow): string {
+  const named = path.join(dir, `${videoTitle(v)}.mp4`);
+  if (fs.existsSync(named)) return named;
+  const old = path.join(dir, "source.mp4");
+  if (fs.existsSync(old)) return old;
+  try {
+    const any = fs.readdirSync(dir).find((f) => /\.mp4$/i.test(f) && !/^frame/i.test(f));
+    if (any) return path.join(dir, any);
+  } catch {
+    // dossier pas encore créé
+  }
+  return named;
+}
+
 /** Fichier mp4 de la vidéo source, téléchargé une fois dans data/analysis/<id>/ (lecteur intégré et analyse). */
 /** Dernière raison d'échec par vidéo, pour la dire à l'écran. */
 export const lastSourceError = new Map<number, string>();
@@ -82,11 +164,11 @@ const sourceJobs = new Map<number, Promise<string | null>>();
 export const sourcePct = new Map<number, number>();
 export function sourceState(video: VideoRow): { ready: boolean; downloading: boolean; pct: number | null; error: string | null } {
   const ok = (f: string) => fs.existsSync(f) && fs.statSync(f).size > 0;
-  const ready = ok(path.join(ANALYSIS_DIR, String(video.id), "source.mp4")) || ok(path.join(LEGACY_ANALYSIS_DIR, String(video.id), "source.mp4"));
+  const ready = ok(videoFileIn(videoDir(video), video)) || ok(path.join(LEGACY_ANALYSIS_DIR, String(video.id), "source.mp4"));
   return { ready, downloading: sourceJobs.has(video.id), pct: sourcePct.get(video.id) ?? null, error: ready || sourceJobs.has(video.id) ? null : (lastSourceError.get(video.id) ?? null) };
 }
 export function ensureSourceFile(video: VideoRow, log: (l: string) => void = () => {}): Promise<string | null> {
-  const mp4 = path.join(ANALYSIS_DIR, String(video.id), "source.mp4");
+  const mp4 = videoFileIn(videoDir(video), video);
   if (fs.existsSync(mp4) && fs.statSync(mp4).size > 0) return Promise.resolve(mp4);
   const old = path.join(LEGACY_ANALYSIS_DIR, String(video.id), "source.mp4");
   if (old !== mp4 && fs.existsSync(old) && fs.statSync(old).size > 0) return Promise.resolve(old);
@@ -101,8 +183,8 @@ export function ensureSourceFile(video: VideoRow, log: (l: string) => void = () 
   return job;
 }
 async function ensureSourceFileOnce(video: VideoRow, log: (l: string) => void): Promise<string | null> {
-  const dir = path.join(ANALYSIS_DIR, String(video.id));
-  const mp4 = path.join(dir, "source.mp4");
+  const dir = videoDir(video);
+  const mp4 = videoFileIn(dir, video);
   if (fs.existsSync(mp4) && fs.statSync(mp4).size > 0) return mp4;
   if (video.source === "demo") return null;
   fs.mkdirSync(dir, { recursive: true });
@@ -135,7 +217,7 @@ async function ensureSourceFileOnce(video: VideoRow, log: (l: string) => void): 
 }
 
 export async function analyzeSource(video: VideoRow, log: (l: string) => void, onProgress?: (p: number) => void): Promise<SourceAnalysis> {
-  const dir = path.join(ANALYSIS_DIR, String(video.id));
+  const dir = videoDir(video);
   const cacheFile = path.join(dir, "analysis.json");
   if (fs.existsSync(cacheFile)) {
     try {
@@ -187,7 +269,7 @@ export async function analyzeSource(video: VideoRow, log: (l: string) => void, o
 
   // Vidéo : images clés (et audio pour Whisper si pas de sous-titres).
   if (detail.playAddr) {
-    const mp4 = path.join(dir, "source.mp4");
+    const mp4 = videoFileIn(dir, video);
     try {
       const r = await fetchTikTokAsset(detail.playAddr, detail.cookies);
       if (!r.ok) throw new Error(`TikTok a répondu ${r.status}`);

@@ -7,7 +7,7 @@ import { toCard } from "../metrics.js";
 import { coverPath } from "../covers.js";
 import { DATA_DIR, JOBS_PUBLIC_DIR, PUBLIC_DIR } from "../paths.js";
 import { writeBrief, type Brief, type BriefOptions } from "./brief.js";
-import { ANALYSIS_DIR, analyzeSource, type SourceAnalysis } from "./analyze.js";
+import { analyzeSource, videoDir, type SourceAnalysis } from "./analyze.js";
 import { imageProvider, makeImages } from "./images.js";
 import { findStockClips } from "./stock.js";
 import { capturePath } from "../captures.js";
@@ -151,12 +151,13 @@ async function runJob(job: JobRow) {
   }
 
   const provider = imageProvider(opts.images);
-  const sourceFrames = fs.existsSync(path.join(ANALYSIS_DIR, String(video.id)))
+  const vdir = videoDir(video);
+  const sourceFrames = fs.existsSync(vdir)
     ? fs
-        .readdirSync(path.join(ANALYSIS_DIR, String(video.id)))
+        .readdirSync(vdir)
         .filter((f) => f.startsWith("frame-"))
         .sort((a, b) => Number(a.match(/\d+/)?.[0] ?? 0) - Number(b.match(/\d+/)?.[0] ?? 0))
-        .map((f) => path.join(ANALYSIS_DIR, String(video.id), f))
+        .map((f) => path.join(vdir, f))
     : [];
   const clips =
     provider === "stock-video"
