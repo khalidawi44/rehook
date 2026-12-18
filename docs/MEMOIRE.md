@@ -230,3 +230,4 @@ Côté code :
 - Créations : data/public/miftah-voix (mp3 + json), donc visibles dans les voix importées du studio Miftâh ; chaque voix importée est aussi proposée comme voix de narration Miftâh (« Ma voix : … », valeur labo:<id>).
 - Moteur : bouton « Installer le moteur de voix » (venv + pip chatterbox-tts, plusieurs Go) dans data/voix-env, ou ailleurs avec VOIX_ENV_DIR dans .env (ex. F:). Il faut Python 3.11 sur le PC. Sur processeur : 20 à 40 s par phrase.
 - Testé dans le conteneur : voix de base, import d'échantillon, copie de voix (texte reconnu par whisper), page sans erreur.
+- 18/12/2026 : E: n'a plus que 1,2 Go libres, le moteur de voix va sur F: (`VOIX_ENV_DIR=F:\rehook-voix` ajouté dans E:\REHOOK\.env). Les téléchargements du moteur (pip, modèles Hugging Face, temporaires) restent dans ce dossier (`engineEnv`). Le venv vide créé sur E: (E:\REHOOK\data\voix-env, 23 Mo) peut être supprimé.

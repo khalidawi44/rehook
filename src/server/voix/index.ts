@@ -15,6 +15,17 @@ export const MODELES_DIR = path.join(DATA_DIR, "voix", "modeles");
 export const CREATIONS_DIR = path.join(PUBLIC_DIR, "miftah-voix");
 /** Moteur Python (Chatterbox) : VOIX_ENV_DIR dans .env pour l'installer sur un autre disque (il pèse plusieurs Go). */
 export const ENV_DIR = process.env.VOIX_ENV_DIR || path.join(DATA_DIR, "voix-env");
+
+/** Tout ce que le moteur télécharge (pip, modèles, fichiers temporaires) reste sur le même disque que lui, jamais sur C: ni E:. */
+function engineEnv(): Record<string, string> {
+  const d = (n: string) => {
+    const p = path.join(ENV_DIR, n);
+    fs.mkdirSync(p, { recursive: true });
+    return p;
+  };
+  const tmp = d("tmp");
+  return { HF_HOME: d("modeles-hf"), TORCH_HOME: d("torch"), PIP_CACHE_DIR: d("pip-cache"), TMP: tmp, TEMP: tmp, TMPDIR: tmp };
+}
 const SCRIPT = path.join(ROOT, "tools", "voix-clone.py");
 const WIN = process.platform === "win32";
 
@@ -58,7 +69,7 @@ let installing: VoixJob | null = null;
 
 function run(cmd: string, args: string[], j: VoixJob, onLine?: (l: string) => void, timeoutMs = 3 * 3600_000): Promise<void> {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { cwd: ROOT, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1" } });
+    const p = spawn(cmd, args, { cwd: ROOT, windowsHide: true, env: { ...process.env, ...engineEnv(), PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1" } });
     let tail = "";
     const t = setTimeout(() => p.kill(), timeoutMs);
     const eat = (d: Buffer) => {
