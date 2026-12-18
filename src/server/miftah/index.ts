@@ -367,7 +367,8 @@ export async function speak(text: string, voice: MiftahVoice, dir: string, name:
   if (voice.startsWith("labo:")) {
     // Voix du labo (échantillon importé par Fabrice, clonée sur le PC).
     const out = path.join(dir, name + ".mp3");
-    await voixPourMiftah(text.replace(/\bdou(?:’|')?as?\b/gi, "dou'a"), voice.slice(5), out);
+    // « douas » : écrit « dou-wa » pour forcer deux syllables (sinon la voix clonée dit « doigts ») ; adresse du site épelée.
+    await voixPourMiftah(spoken(text).replace(/\bdou(?:’|')?as?\b/gi, "dou-wa"), voice.slice(5), out);
     const d = (await mediaDuration(out)) ?? 3;
     return { file: out, durationS: d, words: spread(text, d) };
   }
