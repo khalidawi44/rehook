@@ -49,3 +49,8 @@ Rehook est un outil personnel de veille TikTok, de recréation (Remotion) et de 
 - Images nettes (Fabrice, 17/12/2026) : paysages coupés depuis la 4K et recadrés en 1080 × 1920 ; une vidéo en basse définition (ISS 1024 × 768) est montrée entière sur fond flou, jamais recadrée et agrandie.
 - Arabe au même timbre que la voix française : phrases clonées (Chatterbox, `tools/voix-arabe.py`) rangées dans `data/public/miftah-voix-ar/<sha1>.wav` ; raccord français/arabe serré (silences coupés, 0,06 s).
 - Clips préparés ou importés : `data/public/miftah-clips` (+ `.json` avec la source). Time-lapses ISS de NASA JSC Crew Earth Observations (eol.jsc.nasa.gov, domaine public) : couper les cartons de titre et le logo NASA de fin.
+
+## Avatars parlants (Fabrice, 19/12/2026)
+- Onglet « 🧑 Avatars » : un visage filmé dit une voix, seule la bouche est refaite. Le résultat va dans les Enregistrements de la chaîne.
+- Jamais de visage sans le nom de la personne et sa déclaration d'accord (refus côté serveur, à ne pas retirer). Pas de personnalité publique, pas de personne qui n'a pas donné son accord.
+- Le modèle (Wav2Lip) est réservé à un usage personnel et non commercial : le dire, ne pas le mettre dans le dépôt (il est téléchargé à l'installation).

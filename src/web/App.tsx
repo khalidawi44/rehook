@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState, useRef } from "react";
+import { AvatarPanel } from "./components/AvatarPanel";
 import { ImportsPanel } from "./components/ImportsPanel";
 import { api, fmtClock, fmtNum, timeAgo, type Alert, type Job, type Stats, type VideoCard as Card } from "./api";
 import { AlertsPanel } from "./components/AlertsPanel";
@@ -24,7 +25,7 @@ import { AccountsPanel } from "./components/AccountsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { ImportModal } from "./components/ImportModal";
 
-type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio" | "home" | "imports" | "miftah" | "equipe" | "voix";
+type Tab = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "jobs" | "alerts" | "recorder" | "montage" | "planning" | "studio" | "home" | "imports" | "miftah" | "equipe" | "voix" | "avatar";
 
 const PERIODS = [
   { k: "24h", l: "24 h" },
@@ -376,6 +377,9 @@ export const App: React.FC = () => {
           <TabBtn hidden={IS_STATIC} active={tab === "miftah"} onClick={() => setTab("miftah")}>
             🌙 Miftâh
           </TabBtn>
+          <TabBtn hidden={IS_STATIC} active={tab === "avatar"} onClick={() => setTab("avatar")}>
+            🧑 Avatars
+          </TabBtn>
           <TabBtn hidden={IS_STATIC} active={tab === "voix"} onClick={() => setTab("voix")}>
             🗣️ Voix
           </TabBtn>
@@ -545,6 +549,7 @@ export const App: React.FC = () => {
         {tab === "studio" ? <StudioPanel notify={notify} /> : null}
         {tab === "miftah" ? <MiftahPanel notify={notify} /> : null}
         {tab === "voix" ? <VoixPanel notify={notify} /> : null}
+        {tab === "avatar" ? <AvatarPanel notify={notify} /> : null}
         {tab === "equipe" ? <EquipePanel notify={notify} /> : null}
         {tab === "imports" ? <ImportsPanel notify={notify} onChanged={loadStats} onOpenVideo={(id) => api.video(id).then((v) => setDetail(v)).catch((e: Error) => notify(e.message))} /> : null}
         {tab === "home" ? (

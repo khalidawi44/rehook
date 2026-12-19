@@ -2,6 +2,7 @@
 // envoie un battement toutes les 10 s ; 2 min après la fermeture du dernier onglet
 // (30 min si les onglets se taisent sans être fermés, veille de Chrome), et
 // sans rendu en cours, le serveur s'arrête. Un rechargement de page ne compte pas.
+import { avatarBusy } from "./avatar/index.js";
 import { capturesBusy } from "./captures.js";
 import { soundsBusy } from "./sounds.js";
 import { miftahBusy } from "./miftah/index.js";
@@ -28,7 +29,7 @@ export function autoExitEnabled() {
 
 export function busy(): boolean {
   const running = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE status = 'running'").get() as { n: number }).n;
-  return running > 0 || capturesBusy() || soundsBusy() || listMontages().some((m) => m.status === "running") || runState.running || miftahBusy() || tasksRunning();
+  return running > 0 || capturesBusy() || soundsBusy() || avatarBusy() || listMontages().some((m) => m.status === "running") || runState.running || miftahBusy() || tasksRunning();
 }
 
 export function installLifecycle(app: express.Express) {

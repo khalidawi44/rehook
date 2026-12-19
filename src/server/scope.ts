@@ -5,7 +5,7 @@ import path from "node:path";
 import { DATA_DIR } from "./paths.js";
 import { getSettings } from "./db.js";
 
-export type ScopeKind = "music" | "capture" | "project" | "montage";
+export type ScopeKind = "music" | "capture" | "project" | "montage" | "visage";
 const FILE = path.join(DATA_DIR, "channel-tags.json");
 let tags: Record<string, string> | null = null;
 

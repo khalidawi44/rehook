@@ -1,4 +1,5 @@
 // API Rehook + fichiers statiques (interface compilée, miniatures, rendus).
+import { registerAvatar } from "./avatar/index.js";
 import { miftahOutFile } from "./miftah-out.js";
 import { diskInfo } from "./disk.js";
 import { dismissTask, listTasks, registerTaskSource, taskEnd, taskFail, taskStart, type Task } from "./tasks.js";
@@ -450,6 +451,7 @@ const JobOptionsSchema = z.object({
 
 registerMiftah(app);
 registerVoix(app);
+registerAvatar(app);
 setTimeout(() => {
   try {
     const n = rangerAnciensDossiers();

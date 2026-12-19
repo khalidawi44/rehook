@@ -3,7 +3,7 @@ import { IS_STATIC } from "../staticApi";
 
 // Écran d'accueil : on choisit ce qu'on veut faire. Trois familles, dans l'ordre du travail : trouver, créer, publier.
 
-export type HomeTarget = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "alerts" | "studio" | "recorder" | "montage" | "jobs" | "planning" | "import";
+export type HomeTarget = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "alerts" | "studio" | "recorder" | "montage" | "jobs" | "planning" | "import" | "avatar";
 type Tile = { to: HomeTarget; icon: string; title: string; text: string; badge?: string | number | null; alert?: boolean; pc?: boolean };
 
 export const HomePanel: React.FC<{
@@ -30,6 +30,7 @@ export const HomePanel: React.FC<{
       color: "from-fuchsia-500/25 to-violet-500/5 border-fuchsia-500/30",
       tiles: [
         { to: "studio", icon: "🎙️", title: "Studio son", text: IS_STATIC ? "Sons et enregistrements d'écran rangés dans le téléphone." : "Le son d'un onglet sans bruit de fond, tes sons rangés et illustrés." },
+        { to: "avatar", icon: "🧑", title: "Avatars parlants", text: "Un visage filmé dit une voix : lèvres synchronisées, clignements et mouvements gardés.", pc: true },
         { to: "recorder", icon: "🎥", title: "Enregistreur d'écran", text: "Filmer une zone de l'écran, au bon format, sauvegardé tout seul.", pc: true },
         { to: "montage", icon: "✂️", title: "Montage", text: "Couper, textes, sous-titres, logos, musique, puis exporter.", pc: true },
         { to: "jobs", icon: "🎬", title: "Recréations", text: "Refaire une vidéo virale à ta façon.", badge: counts.jobs || null, pc: true },
