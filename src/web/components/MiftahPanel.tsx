@@ -426,7 +426,7 @@ export const MiftahPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
             <input className={inputCls} value={f.verseIntro} onChange={(e) => set({ verseIntro: e.target.value })} />
           </Field>
         </div>
-        <p className="text-xs text-zinc-500 sm:col-span-5">Texte arabe, mot à mot et traduction de Rachid Maach tirés de miftahcoran.fr, sans modification. Aucun son derrière la récitation.</p>
+        <p className="text-xs text-zinc-500 sm:col-span-5">Texte arabe, mot à mot et traduction de Muhammad Hamidullah tirés de miftahcoran.fr, sans modification. Aucun son derrière la récitation.</p>
       </section>
 
       <section className="rounded-2xl border border-zinc-800 p-4">

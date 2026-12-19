@@ -209,7 +209,7 @@ const Verse: React.FC<{ p: MiftahProps; s: MiftahSegment; df: number }> = ({ p, 
       {curTr ? (
         <div style={{ position: "absolute", bottom: 250, left: 80, right: 80, textAlign: "center", fontFamily: FR, fontSize: 48, lineHeight: 1.35, color: "#f2f4fb", textShadow: "0 4px 20px rgba(0,0,0,.9)" }}>
           {trText}
-          <div style={{ fontSize: 28, color: "#aab3d6", marginTop: 14 }}>Traduction : Rachid Maach</div>
+          <div style={{ fontSize: 28, color: "#aab3d6", marginTop: 14 }}>Traduction : Muhammad Hamidullah</div>
         </div>
       ) : null}
     </AbsoluteFill>

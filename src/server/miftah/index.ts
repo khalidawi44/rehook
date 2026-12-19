@@ -659,7 +659,7 @@ export async function suraInfo(s: number) {
 async function buildVerse(req: MiftahReq, dir: string, rel: string, log: (l: string) => void) {
   const s = req.sourate;
   const sura = await getJson<SuraJson>(`${SITE}/s/${pad3(s)}.json`, `s-${pad3(s)}.json`);
-  const tr = await getJson<[string, string][]>(`${SITE}/tr/${pad3(s)}.json`, `tr-${pad3(s)}.json`);
+  const tr = await getJson<[string, string][]>(`${SITE}/tr/${pad3(s)}.json`, `tr-hamidullah-${pad3(s)}.json`);
   const tm = await getJson<number[][]>(`${SITE}/t/${req.reciter}/${pad3(s)}.json`, `t-${req.reciter}-${pad3(s)}.json`).catch(() => null);
   const from = Math.max(1, req.from);
   const to = Math.min(sura.ay.length, Math.max(from, req.to));
@@ -813,7 +813,7 @@ export function description(req: MiftahReq, ref: string, verseText: string, reci
     network === "youtube" ? `${req.series}, épisode ${req.episode} : ${req.title} #Shorts` : "",
     stripMarks(req.question),
     "",
-    `« ${verseText} » (${ref}, traduction Rachid Maach)`,
+    `« ${verseText} » (${ref}, traduction Muhammad Hamidullah)`,
     `Récitation : ${reciterName}`,
     "",
     `Le Prophète ﷺ a dit : « ${HADITH.text} » (Muslim 1893). ${network === "instagram" ? "Lien dans la bio : miftahcoran.fr" : "https://miftahcoran.fr"}`,
@@ -1126,7 +1126,7 @@ La voix est calme, sage et rassurante : phrases courtes, simples, chaleureuses, 
 Règles absolues :
 - Ne jamais inventer : chaque fait scientifique doit être exact, connu, et listé dans sources avec une source vérifiable. Si tu n'es pas sûr, ne le dis pas.
 - Sujet « miracle scientifique » ou discuté : présenter les avis sans trancher (certains savants y voient..., d'autres rappellent que...).
-- Ne jamais citer le Coran de mémoire dans la narration : le verset sera récité et traduit à part (traduction Rachid Maach).
+- Ne jamais citer le Coran de mémoire dans la narration : le verset sera récité et traduit à part (traduction Muhammad Hamidullah).
 - Aucun tiret long, aucune formule creuse, aucune mention d'une IA.
 - Uniquement des vidéos, jamais d'images fixes. Les requêtes sont pour les vidéos NASA : paysages, Terre vue de l'espace, planètes, nuages, mer, montagnes. Jamais de personne ni d'animal.
 - La question finale n'est ni difficile ni bête : elle fait réfléchir et donne envie de commenter.
@@ -1134,7 +1134,7 @@ Règles absolues :
 
 async function draft(input: { subject: string; series: string; episode: number; sourate: number; from: number; to: number; next?: string }) {
   const sura = await getJson<SuraJson>(`${SITE}/s/${pad3(input.sourate)}.json`, `s-${pad3(input.sourate)}.json`);
-  const tr = await getJson<[string, string][]>(`${SITE}/tr/${pad3(input.sourate)}.json`, `tr-${pad3(input.sourate)}.json`);
+  const tr = await getJson<[string, string][]>(`${SITE}/tr/${pad3(input.sourate)}.json`, `tr-hamidullah-${pad3(input.sourate)}.json`);
   const vt = [];
   for (let a = input.from; a <= Math.max(input.from, input.to); a++) vt.push(`${a}. ${(tr[a - 1]?.[0] ?? "").replace(/\[\d+\]/g, "")}`);
   const workspace = process.env.ANTHROPIC_WORKSPACE_ID;
@@ -1147,7 +1147,7 @@ async function draft(input: { subject: string; series: string; episode: number; 
     messages: [
       {
         role: "user",
-        content: `Série : ${input.series}, épisode ${input.episode}.\nSujet : ${input.subject}\nVerset : ${sura.n} ${input.sourate}:${input.from}-${input.to}\nTraduction Rachid Maach :\n${vt.join("\n")}\n${input.next ? "Épisode suivant prévu : " + input.next : ""}`,
+        content: `Série : ${input.series}, épisode ${input.episode}.\nSujet : ${input.subject}\nVerset : ${sura.n} ${input.sourate}:${input.from}-${input.to}\nTraduction Muhammad Hamidullah :\n${vt.join("\n")}\n${input.next ? "Épisode suivant prévu : " + input.next : ""}`,
       },
     ],
     output_config: { effort: "high", format: zodOutputFormat(DraftSchema) },
