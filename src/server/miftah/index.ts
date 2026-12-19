@@ -782,7 +782,19 @@ async function makeSounds(dir: string, rel: string, total: number, fond: string 
     ]);
   const un = fond;
   const d = Math.ceil(total + 2);
-  if (un) await ffmpeg(["-stream_loop", "-1", "-i", un, "-t", String(d), "-ar", "44100", "-ac", "2", nappe]);
+  if (un) {
+    // Boucle sans couture (Fabrice, 19/12/2026 : « bruits bizarres » à la reprise) : chaque reprise du morceau
+    // se fond sur 3 s dans la fin du précédent, au lieu d'un raccord sec.
+    const len = (await mediaDuration(un).catch(() => 0)) ?? 0;
+    const n = len > 8 ? Math.max(1, Math.ceil(d / (len - 3)) ) : 1;
+    if (n <= 1) await ffmpeg(["-i", un, "-t", String(d), "-ar", "44100", "-ac", "2", nappe]);
+    else {
+      const ins = Array.from({ length: n }, () => ["-i", un]).flat();
+      let chain = "[0:a]aresample=44100,aformat=channel_layouts=stereo[a0]";
+      for (let k = 1; k < n; k++) chain += `;[${k}:a]aresample=44100,aformat=channel_layouts=stereo[b${k}];[a${k - 1}][b${k}]acrossfade=d=3:c1=tri:c2=tri[a${k}]`;
+      await ffmpeg([...ins, "-filter_complex", chain, "-map", `[a${n - 1}]`, "-t", String(d), "-ac", "2", nappe]);
+    }
+  }
   else
     // nappe grave sans paroles : accord bas qui respire lentement, filtré comme une voix fermée (« oum »)
     await ffmpeg([
@@ -958,17 +970,15 @@ async function run(job: MiftahJob) {
   });
   if (fond.label !== "aucun") {
     const v = fond.file ? fond.volume : 0.22;
-    // Rien sous un verset récité : le fond joue sur chaque suite de segments sans verset (ni couverture).
-    let k0 = -1;
-    segs.forEach((sg, k) => {
-      const quiet = sg.kind === "verse" || sg.kind === "cover";
-      if (!quiet && k0 < 0) k0 = k;
-      if ((quiet || k === segs.length - 1) && k0 >= 0) {
-        const end = quiet ? starts[k] - 0.2 : t;
-        sounds.push({ file: snd.nappe, startS: starts[k0], durationS: Math.max(1, end - starts[k0]), volume: v, fadeS: 1.2 });
-        k0 = -1;
-      }
-    });
+    // UNE seule piste du début à la fin (Fabrice, 19/12/2026) : avant, le fond repartait du début après chaque
+    // verset et coupait net (« transitions ratées »). Maintenant il continue et s'efface en douceur sous chaque
+    // verset récité (rien sous le verset), puis revient.
+    const quiet = segs.map((sg, k) => ({ sg, k })).filter(({ sg }) => sg.kind === "verse" || sg.kind === "cover").map(({ k }) => [starts[k], starts[k] + segs[k].durationS]);
+    const R = 1.2;
+    const gain = quiet.length ? quiet.map(([a, b]) => `(1-clip(min((t-${(a - R).toFixed(2)})/${R},(${(b + R).toFixed(2)}-t)/${R}),0,1))`).join("*") : "1";
+    const bed = path.join(dir, "fond-continu.wav");
+    await ffmpeg(["-y", "-i", path.join(dir, "nappe.wav"), "-af", `volume='${gain}':eval=frame,afade=t=in:d=1.5,afade=t=out:st=${Math.max(0, t - 2.5).toFixed(2)}:d=2.5`, "-t", t.toFixed(2), "-ar", "44100", "-ac", "2", bed]);
+    sounds.push({ file: `${rel}/fond-continu.wav`, startS: 0, durationS: t, volume: v, fadeS: 0.05 });
     void vi;
   }
 

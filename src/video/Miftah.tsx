@@ -36,16 +36,26 @@ function useFonts() {
   }, [h]);
 }
 
-const Visual: React.FC<{ v: MiftahVisual; durationF: number; palette: string[]; dim?: number }> = ({ v, durationF, palette, dim = 0.35 }) => {
-  const f = useCurrentFrame();
-  const zoom = interpolate(f, [0, Math.max(1, durationF)], [1.04, 1.12]);
+/** Vitesse de lecture d'un plan : un plan plus court que la phrase est ralenti (jusqu'à moitié) au lieu de
+ * repartir du début en pleine phrase (« transitions ratées », Fabrice 19/12/2026). */
+const clipRate = (v: MiftahVisual, durationF: number) => {
+  const clipS = Math.max(0.1, (v.videoDurationS ?? durationF / M_FPS) - (v.videoStartS ?? 0));
+  return Math.min(1, Math.max(0.5, clipS / Math.max(0.1, durationF / M_FPS)));
+};
+
+const Visual: React.FC<{ v: MiftahVisual; durationF: number; palette: string[]; dim?: number; offsetF?: number }> = ({ v, durationF, palette, dim = 0.35, offsetF = 0 }) => {
+  const f = useCurrentFrame() + offsetF;
+  const zoom = interpolate(f, [0, Math.max(1, durationF)], [1.04, 1.12], { extrapolateRight: "clamp" });
   let media: React.ReactNode = null;
   if (v.video) {
+    const rate = clipRate(v, durationF);
     const clipF = Math.max(1, Math.round((v.videoDurationS ?? durationF / M_FPS) * M_FPS));
     const start = Math.round((v.videoStartS ?? 0) * M_FPS);
+    const loopF = Math.max(1, Math.floor((clipF - start) / rate) - 1);
+    const skip = offsetF % loopF;
     media = (
-      <Loop durationInFrames={Math.max(1, clipF - start)}>
-        <OffthreadVideo src={staticFile(v.video)} muted startFrom={start} style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${zoom})` }} />
+      <Loop durationInFrames={loopF}>
+        <OffthreadVideo src={staticFile(v.video)} muted playbackRate={rate} startFrom={start + Math.round(skip * rate)} style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${zoom})` }} />
       </Loop>
     );
   } else if (v.image) {
@@ -57,6 +67,15 @@ const Visual: React.FC<{ v: MiftahVisual; durationF: number; palette: string[]; 
       <AbsoluteFill style={{ background: `linear-gradient(180deg, rgba(0,0,0,${dim}) 0%, rgba(0,0,0,${dim * 0.4}) 35%, rgba(0,0,0,${dim * 0.6}) 60%, rgba(0,0,0,${Math.min(0.9, dim + 0.45)}) 100%)` }} />
     </AbsoluteFill>
   );
+};
+
+/** Fondu enchaîné entre deux plans : l'image qui part s'efface sur 0,5 s au-dessus de celle qui arrive. */
+const XFADE_F = Math.round(0.5 * M_FPS);
+const lastVisual = (s: MiftahSegment) => (s.beats && s.beats.length ? s.beats[s.beats.length - 1].visual : s.visual);
+const lastVisualStartF = (s: MiftahSegment) => (s.beats && s.beats.length ? Math.max(0, Math.round(s.beats[s.beats.length - 1].startS * M_FPS)) : 0);
+const FadeOut: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const f = useCurrentFrame();
+  return <AbsoluteFill style={{ opacity: interpolate(f, [0, XFADE_F], [1, 0], { extrapolateRight: "clamp" }) }}>{children}</AbsoluteFill>;
 };
 
 const fadeIn = (f: number, a = 0, b = 10) => interpolate(f, [a, b], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
@@ -237,6 +256,18 @@ export const Miftah: React.FC<MiftahProps> = (p) => {
         return (
           <Sequence key={i} from={from} durationInFrames={df} name={`${i + 1}. ${s.kind}`}>
             <Body p={p} s={s} df={df} />
+            {i > 0 && p.segments[i - 1].visual && s.kind !== "cover" ? (
+              <Sequence durationInFrames={XFADE_F} name="fondu">
+                <FadeOut>
+                  {(() => {
+                    const prev = p.segments[i - 1];
+                    const pdf = Math.max(1, Math.round(prev.durationS * M_FPS));
+                    const st = lastVisualStartF(prev);
+                    return <Visual v={lastVisual(prev)} durationF={pdf - st} palette={p.palette} dim={prev.kind === "cover" ? 0.5 : 0.35} offsetF={pdf - st} />;
+                  })()}
+                </FadeOut>
+              </Sequence>
+            ) : null}
             {s.audio ? <Audio src={staticFile(s.audio)} /> : null}
             {(s.audioParts ?? []).map((a, k) => (
               <Sequence key={k} from={Math.round(a.startS * M_FPS)}>
