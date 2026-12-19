@@ -946,6 +946,36 @@ async function run(job: MiftahJob) {
   }
 
   // Sons : boum à l'ouverture, nappe grave sous la narration, rien pendant le verset, boum sur la fin.
+  // Plans plus courts que leur moitié de segment (verset long, par ex.) : la boucle sautait au début en pleine
+  // récitation (« transitions ratées », Fabrice 19/12/2026). On en fait une boucle sans couture : la fin du plan
+  // se fond dans son début, la reprise ne se voit plus.
+  step("Boucles sans couture", 0.53);
+  const looped = new Map<string, number>();
+  for (const sg of segs) {
+    for (const vis of [sg.visual, ...(sg.beats ?? []).map((b) => b.visual)]) {
+      if (!vis?.video || !vis.videoDurationS) continue;
+      const clipS = vis.videoDurationS - (vis.videoStartS ?? 0);
+      if (clipS * 2 >= sg.durationS || clipS < 3) continue;
+      const src = path.join(PUBLIC_DIR, vis.video);
+      const outName = vis.video.replace(/\.mp4$/i, "") + "-boucle.mp4";
+      if (!looped.has(outName)) {
+        const X = Math.min(1.5, clipS / 4);
+        const st = vis.videoStartS ?? 0;
+        try {
+          await ffmpeg(["-y", "-ss", String(st), "-i", src, "-ss", String(st), "-i", src, "-filter_complex",
+            `[0:v]trim=start=${X},setpts=PTS-STARTPTS,fps=30,format=yuv420p[a];[1:v]trim=end=${X},setpts=PTS-STARTPTS,fps=30,format=yuv420p[b];[a][b]xfade=transition=fade:duration=${X}:offset=${(clipS - 2 * X).toFixed(3)}[v]`,
+            "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", path.join(PUBLIC_DIR, outName)]);
+          looped.set(outName, clipS - X);
+        } catch (e) {
+          log(`boucle impossible pour ${vis.video} : ${(e as Error).message.slice(0, 120)}`);
+          continue;
+        }
+      }
+      vis.video = outName;
+      vis.videoStartS = 0;
+      vis.videoDurationS = looped.get(outName)!;
+    }
+  }
   step("Bruitages graves", 0.55);
   const starts: number[] = [];
   let t = 0;
