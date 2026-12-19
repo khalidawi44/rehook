@@ -249,3 +249,5 @@ Côté code :
 ## 19/12/2026 : récitation Al-Fajr 21-30
 - Vidéo récitation (format reel) faite avec Saoud Al-Juma, choisi par Fabrice (voix grave de son modèle). Source : Quran Central, épisode « Surah Fajr 21 30 » (seules récitations publiques trouvées : Al-Qalam et Fajr 21-30). Rangée dans E:\pro\10_Miftah\vidéo\TikTok\Recitations\al-fajr-21-30.
 - Règle : le texte arabe d'un verset n'est jamais coupé en morceaux ; verset entier affiché, mot récité surligné, traduction en dessous (voir CLAUDE.md).
+- Al-Qalam 68:17-27 (le verger brûlé) faite le 19/12/2026 avec Saoud Al-Juma (Quran Central, « Surah Qalam »), verset entier à l'écran et mot surligné. Rangée dans E:\pro\10_Miftah\vidéo\TikTok\Recitations\al-qalam-17-27.
+- Retour Fabrice sur Al-Fajr : effets de début bien, mais il fallait un volcan en éruption spectaculaire (voir CLAUDE.md).
