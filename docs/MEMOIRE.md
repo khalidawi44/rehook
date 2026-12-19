@@ -245,3 +245,7 @@ Côté code :
 - 19/12/2026 : Fabrice refuse les questions de fin évidentes (« qui a posé cette barrière ? ») : questions pertinentes à partir de l'ép. 7. Ép. 5 publié le 19/12 vers 14 h.
 - 19/12/2026 : couverture ép. 5 jugée « trop petite » (l'image ISS basse définition n'occupait qu'une bande au milieu). Refaite en image 4K pleine page (paysage-mer-turquoise), logo rendu par Chromium, gros titre, texte dans la zone centrale 3:4 visible sur la grille Instagram. À faire : même style pour les couvertures générées par le studio.
 - 19/12/2026 : traduction du Coran passée de Rachid Maach à Muhammad Hamidullah (QuranEnc french_hameedullah) partout (appli, site, vidéos, descriptions), choix de Fabrice. Cache local des traductions renommé (tr-hamidullah-NNN.json) pour ne pas resservir l'ancienne.
+
+## 19/12/2026 : récitation Al-Fajr 21-30
+- Vidéo récitation (format reel) faite avec Saoud Al-Juma, choisi par Fabrice (voix grave de son modèle). Source : Quran Central, épisode « Surah Fajr 21 30 » (seules récitations publiques trouvées : Al-Qalam et Fajr 21-30). Rangée dans E:\pro\10_Miftah\vidéo\TikTok\Recitations\al-fajr-21-30.
+- Règle : le texte arabe d'un verset n'est jamais coupé en morceaux ; verset entier affiché, mot récité surligné, traduction en dessous (voir CLAUDE.md).
