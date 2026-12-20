@@ -11,7 +11,7 @@ déjà dans l'appli Miftâh (t/<récitateur>/NNN.json). Texte et traduction : do
 
 Usage : python3 serie.py --clips DOSSIER [--clips DOSSIER2] --out SORTIE [--only 1,2,3]
 """
-import argparse, asyncio, base64, hashlib, json, math, os, re, subprocess, sys, urllib.request
+import argparse, asyncio, base64, hashlib, json, math, os, re, subprocess, sys, unicodedata, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NOMS = {"Alafasy_128kbps": "Mishary Rashid Al-Afasy", "Minshawy_Murattal_128kbps": "Muhammad Siddiq Al-Minshawi",
@@ -263,9 +263,8 @@ def description(p, mif, path, plans):
 
 
 def slug(p):
-    s, a, b = p["seg"][0]
-    t = re.sub(r"[^a-z0-9]+", "-", p["titre"].lower().encode("ascii", "ignore").decode()).strip("-")[:40]
-    return f"{s:03d}-{a}-{t}"
+    t = unicodedata.normalize("NFKD", p["titre"].replace("œ", "oe").lower()).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:45].strip("-")
 
 
 def main():
