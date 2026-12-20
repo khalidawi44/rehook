@@ -32,7 +32,7 @@ import { discoveryMode, importUrls, log, runCollection, runState, runWatch, sche
 import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
 import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, registerCaptureFile, renameCapture, saveCapture, startCaptureConversion, listConvertJobs } from "./captures.js";
-import { ensureSourceFile, lastSourceError, rangerAnciensDossiers, sourceState, videoTitle } from "./recreate/analyze.js";
+import { ensureChaineDirs, ensureSourceFile, lastSourceError, rangerAnciensDossiers, sourceState, videoTitle } from "./recreate/analyze.js";
 import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, extractMusicFast, startMerge, getMergeJob, listMergeJobs, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
 import { ensureSourceFile as ensureSource } from "./recreate/analyze.js";
 import { FFMPEG } from "./media.js";
@@ -342,6 +342,7 @@ app.post(
     const name = String(req.body?.name ?? "").trim();
     if (!name) return void res.status(400).json({ error: "Nom manquant" });
     const ch = createChannel(name);
+    ensureChaineDirs();
     const pack = String(req.body?.pack ?? "");
     if (pack) await loadPack(pack, log, true);
     scheduleRefresh();
@@ -355,6 +356,7 @@ app.post("/api/channels/:id/activate", (req, res) => {
 });
 app.put("/api/channels/:id", (req, res) => {
   if (!renameChannel(String(req.params.id), String(req.body?.name ?? ""))) return void res.status(404).json({ error: "Chaîne inconnue" });
+  ensureChaineDirs();
   res.json(listChannels());
 });
 app.delete("/api/channels/:id", (req, res) => {

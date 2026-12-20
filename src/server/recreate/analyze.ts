@@ -7,7 +7,7 @@ import path from "node:path";
 import { DATA_DIR } from "../paths.js";
 import { ffmpeg, mediaDuration } from "../media.js";
 import { fetchTikTokAsset, fetchTikTokVideoDetail } from "../providers/tiktok-page.js";
-import { db, type VideoRow } from "../db.js";
+import { db, getSettings, type VideoRow } from "../db.js";
 
 export type SourceAnalysis = {
   frames: string[]; // chemins absolus des images clés
@@ -73,12 +73,13 @@ async function whisper(audioFile: string, language: string | undefined, log: (l:
   }
 }
 
-// ---------- Rangement par genre (Fabrice, 18/12/2026) ----------
-// Le moins de dossiers possible : un dossier par genre, les vidéos directement dedans.
-//   F:\REHOOK-sources\Nasheeds\Emotional Background Nasheed [1348].mp4
-//   F:\REHOOK-sources\Documentaires\Terre Sous Influence [1349].mp4
+// ---------- Rangement par chaîne puis par genre (Fabrice, 18/12/2026 et 20/12/2026) ----------
+// Un dossier par chaîne de Rehook (GTA 6, Galerie des conneries, Alliance Group, Miftah…), puis un dossier par genre :
+//   F:\REHOOK-sources\Miftah\Nasheeds\Emotional Background Nasheed [1348].mp4
+//   F:\REHOOK-sources\Galerie des conneries\Autres\La Reine des Neiges [1369].mp4
 // Genres : Nasheeds, Documentaires, Voix masculines, Voix féminines, Autres (devinés d'après le titre).
 // Pour changer le genre d'une vidéo : la glisser dans un autre dossier de genre, Rehook la retrouve par son [numéro].
+// Une vidéo qui change de chaîne (réimportée depuis une autre chaîne) part toute seule dans le dossier de sa nouvelle chaîne.
 // Le travail de Rehook (images clés, analyse) va dans le dossier caché « .analyse ».
 const clean = (t: string, max = 70) =>
   (t || "")
@@ -98,6 +99,23 @@ export function videoGenre(v: VideoRow): (typeof GENRES)[number] {
   if (/documentaire|documentary|docu\b|reportage/.test(t)) return "Documentaires";
   return "Autres";
 }
+/** Nom du dossier de la chaîne de la vidéo (nom affiché dans Rehook). */
+export function chaineName(v: VideoRow): string {
+  const ch = getSettings().channels.find((c) => c.id === v.channel_id);
+  return clean(ch?.name ?? "", 50) || "Sans chaîne";
+}
+/** Un dossier par chaîne existe toujours, même vide, pour savoir où ranger. */
+export function ensureChaineDirs(): void {
+  try {
+    for (const c of getSettings().channels) {
+      const n = clean(c.name, 50);
+      if (n) fs.mkdirSync(path.join(ANALYSIS_DIR, n), { recursive: true });
+    }
+  } catch {
+    // disque absent : on réessaiera
+  }
+}
+const isGenre = (n: string) => (GENRES as readonly string[]).includes(n);
 export function videoTitle(v: VideoRow): string {
   return clean(v.caption, 70) || clean(v.external_id, 40) || `video ${v.id}`;
 }
@@ -106,19 +124,26 @@ let fileIndex: Map<number, string> | null = null;
 function indexFiles(): Map<number, string> {
   if (fileIndex) return fileIndex;
   fileIndex = new Map();
-  for (const g of fs.existsSync(ANALYSIS_DIR) ? fs.readdirSync(ANALYSIS_DIR, { withFileTypes: true }) : []) {
-    if (!g.isDirectory() || g.name.startsWith(".")) continue;
-    let files: string[] = [];
+  // « <chaîne>\<genre>\titre [n°].mp4 », et l'ancien « <genre>\titre [n°].mp4 »
+  const walk = (d: string, depth: number) => {
+    let ents: fs.Dirent[] = [];
     try {
-      files = fs.readdirSync(path.join(ANALYSIS_DIR, g.name));
+      ents = fs.readdirSync(d, { withFileTypes: true });
     } catch {
-      continue;
+      return;
     }
-    for (const f of files) {
-      const m = /\[(\d+)\]\.mp4$/i.exec(f);
-      if (m) fileIndex.set(Number(m[1]), path.join(ANALYSIS_DIR, g.name, f));
+    for (const e of ents) {
+      if (e.name.startsWith(".")) continue;
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (depth < 2) walk(full, depth + 1);
+        continue;
+      }
+      const m = /\[(\d+)\]\.mp4$/i.exec(e.name);
+      if (m && depth >= 1) fileIndex!.set(Number(m[1]), full);
     }
-  }
+  };
+  if (fs.existsSync(ANALYSIS_DIR)) walk(ANALYSIS_DIR, 0);
   return fileIndex;
 }
 /** Dossier de travail de la vidéo (images clés, analyse), caché. */
@@ -136,11 +161,25 @@ function spawnHide(p: string) {
     // pas grave : le dossier reste visible
   }
 }
-/** Fichier vidéo : « <genre>\<titre> [n°].mp4 ». Si la vidéo a été glissée dans un autre genre, on la retrouve là. */
+/** Fichier vidéo : « <chaîne>\<genre>\<titre> [n°].mp4 ». Si la vidéo a été glissée dans un autre genre, on la retrouve là ;
+ * si elle a changé de chaîne (ou vient de l'ancien rangement sans chaîne), elle part dans le dossier de sa chaîne. */
 export function videoFileIn(_dir: string, v: VideoRow): string {
+  const chaine = path.join(ANALYSIS_DIR, chaineName(v));
   const known = indexFiles().get(v.id);
-  if (known && fs.existsSync(known)) return known;
-  const f = path.join(ANALYSIS_DIR, videoGenre(v), `${videoTitle(v)} [${v.id}].mp4`);
+  if (known && fs.existsSync(known)) {
+    if (known.startsWith(chaine + path.sep)) return known;
+    const g = path.basename(path.dirname(known));
+    const to = path.join(chaine, isGenre(g) ? g : videoGenre(v), path.basename(known));
+    try {
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      if (!fs.existsSync(to)) fs.renameSync(known, to);
+      indexFiles().set(v.id, to);
+      return to;
+    } catch {
+      return known; // fichier ouvert : rangé au prochain démarrage
+    }
+  }
+  const f = path.join(chaine, videoGenre(v), `${videoTitle(v)} [${v.id}].mp4`);
   fs.mkdirSync(path.dirname(f), { recursive: true });
   indexFiles().set(v.id, f);
   return f;
@@ -175,9 +214,10 @@ const rmEmpty = (d: string) => {
     // ignoré
   }
 };
-/** Au démarrage : tout ancien rangement est remis par genre, et les dossiers vides sont retirés. */
+/** Au démarrage : tout ancien rangement est remis par chaîne puis par genre, et les dossiers vides sont retirés. */
 export function rangerAnciensDossiers(): number {
   if (!fs.existsSync(ANALYSIS_DIR)) return 0;
+  ensureChaineDirs();
   const get = (id: number) => db.prepare("SELECT * FROM videos WHERE id = ?").get(id) as VideoRow | undefined;
   let n = 0;
   const walk = (d: string, depth: number) => {
@@ -192,11 +232,27 @@ export function rangerAnciensDossiers(): number {
         } catch {
           // fichier ouvert : au prochain démarrage
         }
-      } else if (depth < 2 && !(GENRES as readonly string[]).includes(e.name)) walk(full, depth + 1);
+      } else if (depth < 2 && !isGenre(e.name) && !chaines.has(e.name)) walk(full, depth + 1);
     }
   };
+  const chaines = new Set(getSettings().channels.map((c) => clean(c.name, 50)).filter(Boolean));
   walk(ANALYSIS_DIR, 0);
-  for (const g of fs.readdirSync(ANALYSIS_DIR)) if (!(GENRES as readonly string[]).includes(g) && !g.startsWith(".")) rmEmpty(path.join(ANALYSIS_DIR, g));
+  // Ancien rangement par genre à la racine : chaque vidéo part dans le dossier de sa chaîne.
+  for (const g of GENRES) {
+    const d = path.join(ANALYSIS_DIR, g);
+    if (!fs.existsSync(d)) continue;
+    for (const f of fs.readdirSync(d)) {
+      const m = /\[(\d+)\]\.mp4$/i.exec(f);
+      const v = m ? get(Number(m[1])) : undefined;
+      if (!v) continue;
+      try {
+        if (videoFileIn("", v) !== path.join(d, f)) n++;
+      } catch {
+        // fichier ouvert : au prochain démarrage
+      }
+    }
+  }
+  for (const g of fs.readdirSync(ANALYSIS_DIR)) if (!g.startsWith(".") && !chaines.has(g)) rmEmpty(path.join(ANALYSIS_DIR, g));
   return n;
 }
 
