@@ -171,6 +171,15 @@ def fond(p, idx, clips, total, work):
     h = int(hashlib.md5(str(idx).encode()).hexdigest(), 16)
     start = (idx * 7) % len(clips)
     pick = [clips[(start + k * 3 + (h >> k) % 2) % len(clips)] for k in range(n)]
+    # Banque rangée par rubrique (préfixe « rubrique-… ») : on suit l'ordre de la vidéo de référence
+    # (thé, Médine, rideau, Coran, bougie), en changeant de plan d'une vidéo à l'autre.
+    ORDRE = ["the", "medine", "rideau", "coran", "bougie"]
+    groupes = {g: [c for c in clips if os.path.basename(c).startswith(g + "-")] for g in ORDRE}
+    if all(groupes.values()):
+        pick = []
+        for k in range(n):
+            g = groupes[ORDRE[k % len(ORDRE)]]
+            pick.append(g[(idx * 3 + k // len(ORDRE) * 5 + (h >> k) % 2) % len(g)])
     # pas deux fois le même plan dans une vidéo si on peut l'éviter
     seen, uniq = set(), []
     for k, c in enumerate(pick):
