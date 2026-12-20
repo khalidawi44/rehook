@@ -21,6 +21,7 @@ const VISAGES_DIR = path.join(DATA_DIR, "avatars", "visages");
 /** Modèle et détecteur de visage : à côté du moteur de voix (même disque), jamais dans le dépôt. */
 const MODELES_DIR = path.join(ENV_DIR, "avatar");
 const SCRIPT = path.join(ROOT, "tools", "avatar-levres.py");
+const SCRIPT_ANIM = path.join(ROOT, "tools", "avatar-animer.py");
 const PRET = path.join(MODELES_DIR, ".pret");
 
 // Fichiers du modèle (Wav2Lip, usage personnel et non commercial) et du détecteur de visage (YuNet, OpenCV), avec leur empreinte.
@@ -173,20 +174,75 @@ async function ajouterVisage(body: Buffer, type: string, nom: string, personne: 
 }
 
 // ---------- création ----------
-async function creer(j: Job, v: Visage, son: string, nomSon: string) {
+/** Réglages d'animation d'une photo (tête, clignements, vent, bisou, cœur, neige) et musique de fond. */
+export type Anim = { tete: number; clignements: boolean; yeux: number; vent: number; bisou: boolean; coeur: { x: number; y: number; envol: boolean } | null; neige: boolean };
+type Options = { anim: Anim | null; musique: { file: string; volume: number } | null };
+const num = (v: unknown, d: number, a: number, b: number) => (Number.isFinite(Number(v)) ? Math.max(a, Math.min(b, Number(v))) : d);
+function lireOptions(raw: unknown): Options {
+  const o = (raw && typeof raw === "object" ? raw : {}) as { anim?: Record<string, unknown>; musique?: Record<string, unknown> };
+  const a = o.anim;
+  const c = a?.coeur as Record<string, unknown> | undefined;
+  const m = o.musique;
+  const file = m ? path.basename(String(m.file ?? "")) : "";
+  return {
+    anim: a
+      ? { tete: num(a.tete, 0.6, 0, 1), clignements: a.clignements !== false, yeux: num(a.yeux, 1, 0.6, 1.8), vent: num(a.vent, 0, 0, 1), bisou: !!a.bisou, coeur: c ? { x: num(c.x, 0.5, 0, 1), y: num(c.y, 0.5, 0, 1), envol: !!c.envol } : null, neige: !!a.neige }
+      : null,
+    musique: file && fs.existsSync(path.join(MUSIC_DIR, file)) ? { file, volume: num(m!.volume, 0.2, 0, 1) } : null,
+  };
+}
+
+async function creer(j: Job, v: Visage, son: string, nomSon: string, opt: Options = { anim: null, musique: null }) {
   const tmp = path.join(ENV_DIR, "tmp");
   fs.mkdirSync(tmp, { recursive: true });
-  const wav = path.join(tmp, `avatar-${j.id}.wav`);
-  const out = path.join(tmp, `avatar-${j.id}.mp4`);
+  const f = (n: string) => path.join(tmp, `avatar-${j.id}-${n}`);
+  const wav = f("voix16.wav");
+  const out = f("sortie.mp4");
+  const aSupprimer = [wav, out, f("base.mp4"), f("levres.mp4"), f("son.wav"), f("reglages.json")];
   try {
     const py = enginePython();
     if (!py || !pret()) throw new Error("Le moteur d'avatar n'est pas installé.");
+    const visage = path.join(dirOf(v.id), v.fichier);
+    // Une photo peut être animée ; une vidéo garde ses propres mouvements.
+    const anim = !v.video ? opt.anim : null;
+    const voixS = Math.min(600, (await mediaDuration(son)) ?? 0);
+    if (voixS < 0.5) throw new Error("Son trop court ou illisible.");
+    const finS = anim && (anim.bisou || anim.coeur?.envol) ? 3.0 : anim ? 0.6 : 0;
+    const duree = voixS + finS;
     j.step = "Préparation de la voix";
-    await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", son, "-t", "600", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]);
-    await run(py, [SCRIPT, "--visage", path.join(dirOf(v.id), v.fichier), "--voix", wav, "--sortie", out, "--modeles", MODELES_DIR, "--ffmpeg", FFMPEG], (l) => {
-      if (l.startsWith("PROGRESS ")) j.progress = Math.min(0.98, Number(l.slice(9)) || 0);
+    await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", son, "-af", `apad=pad_dur=${finS + 0.2}`, "-t", duree.toFixed(3), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]);
+    const suivre = (de: number, a: number, nom?: string) => (l: string) => {
+      if (l.startsWith("PROGRESS ")) j.progress = Math.min(0.99, de + (a - de) * (Number(l.slice(9)) || 0));
       else if (l.startsWith("ETAPE ")) j.step = l.slice(6);
-    });
+      else if (nom) j.step = nom;
+    };
+    if (!anim && !opt.musique) {
+      await run(py, [SCRIPT, "--visage", visage, "--voix", wav, "--sortie", out, "--modeles", MODELES_DIR, "--ffmpeg", FFMPEG], suivre(0, 1));
+    } else {
+      // Son final : la voix telle quelle, la musique dessous si demandée.
+      const sonFinal = f("son.wav");
+      const voixF = `[0:a]aresample=48000,apad=pad_dur=${finS + 0.2}[v]`;
+      if (opt.musique) {
+        await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", son, "-stream_loop", "-1", "-i", path.join(MUSIC_DIR, opt.musique.file), "-filter_complex", `${voixF};[1:a]aresample=48000,volume=${opt.musique.volume.toFixed(2)},afade=t=in:d=0.6,afade=t=out:st=${Math.max(0, duree - 1.5).toFixed(2)}:d=1.5[m];[v][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]`, "-map", "[a]", "-t", duree.toFixed(3), "-ac", "2", "-ar", "48000", sonFinal]);
+      } else {
+        await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", son, "-filter_complex", `${voixF}`, "-map", "[v]", "-t", duree.toFixed(3), "-ac", "2", "-ar", "48000", sonFinal]);
+      }
+      if (anim) {
+        const masque = path.join(dirOf(v.id), "vent.png");
+        const reglages = { ...anim, fin: finS, masque: anim.vent > 0 && fs.existsSync(masque) ? masque : null };
+        fs.writeFileSync(f("reglages.json"), JSON.stringify(reglages));
+        const commun = ["--image", visage, "--reglages", f("reglages.json"), "--duree", duree.toFixed(3), "--modeles", MODELES_DIR, "--ffmpeg", FFMPEG];
+        j.step = "Animation de la photo (tête, yeux, vent)";
+        await run(py, [SCRIPT_ANIM, "base", ...commun, "--sortie", f("base.mp4")], suivre(0, 0.3));
+        await run(py, [SCRIPT, "--visage", f("base.mp4"), "--voix", wav, "--sortie", f("levres.mp4"), "--modeles", MODELES_DIR, "--ffmpeg", FFMPEG, "--cote-max", "1300"], suivre(0.3, 0.7));
+        j.step = "Bisou, cœur, neige et son";
+        await run(py, [SCRIPT_ANIM, "effets", ...commun, "--video", f("levres.mp4"), "--son", sonFinal, "--sortie", out], suivre(0.7, 1));
+      } else {
+        await run(py, [SCRIPT, "--visage", visage, "--voix", wav, "--sortie", f("levres.mp4"), "--modeles", MODELES_DIR, "--ffmpeg", FFMPEG], suivre(0, 0.95));
+        j.step = "Ajout de la musique";
+        await execFileP(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-i", f("levres.mp4"), "-i", sonFinal, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", out]);
+      }
+    }
     if (!fs.existsSync(out)) throw new Error("La vidéo n'a pas été écrite.");
     j.step = "Rangement dans les enregistrements";
     const name = `Avatar ${v.nom} : ${nomSon.replace(/\.[^.]+$/, "").slice(0, 50)}`;
@@ -199,8 +255,7 @@ async function creer(j: Job, v: Visage, son: string, nomSon: string) {
     j.status = "erreur";
     j.error = (e as Error).message;
   } finally {
-    fs.rmSync(wav, { force: true });
-    fs.rmSync(out, { force: true });
+    for (const x of aSupprimer) fs.rmSync(x, { force: true });
   }
 }
 
@@ -224,7 +279,7 @@ function sonsDisponibles(): { kind: "voix" | "musique"; file: string; label: str
 
 export function registerAvatar(app: Express) {
   app.get("/api/avatar/etat", (_req, res) => {
-    res.json({ moteurVoix: Boolean(enginePython()), pret: pret(), dossier: MODELES_DIR, visages: visages(), sons: sonsDisponibles(), jobs: jobs.slice(0, 8) });
+    res.json({ moteurVoix: Boolean(enginePython()), pret: pret(), dossier: MODELES_DIR, visages: visages().map((v) => ({ ...v, vent: fs.existsSync(path.join(dirOf(v.id), "vent.png")) })), sons: sonsDisponibles(), jobs: jobs.slice(0, 8) });
   });
   app.post("/api/avatar/installer", (_req, res) => {
     if (pret()) return void res.json({ ok: true, deja: true });
@@ -250,7 +305,19 @@ export function registerAvatar(app: Express) {
     const id = String(req.params.id);
     const v = SAFE_ID.test(id) ? tousVisages().find((x) => x.id === id) : null;
     if (!v) return void res.status(404).end();
-    res.sendFile(path.join(dirOf(id), req.params.quoi === "apercu" ? "apercu.jpg" : v.fichier));
+    const quoi = req.params.quoi;
+    const fichier = path.join(dirOf(id), quoi === "apercu" ? "apercu.jpg" : quoi === "vent" ? "vent.png" : v.fichier);
+    if (!fs.existsSync(fichier)) return void res.status(404).end();
+    res.sendFile(fichier, { headers: { "Cache-Control": "no-cache" } });
+  });
+  // Zone des cheveux peinte sur la photo : c'est elle que le vent fait bouger.
+  app.post("/api/avatar/visages/:id/vent", express.raw({ type: () => true, limit: "20mb" }), (req, res) => {
+    const id = String(req.params.id);
+    const body = req.body as Buffer;
+    if (!SAFE_ID.test(id) || !fs.existsSync(dirOf(id))) return void res.status(404).json({ error: "Visage inconnu" });
+    if (!Buffer.isBuffer(body) || body.length < 50 || body.subarray(1, 4).toString() !== "PNG") return void res.status(400).json({ error: "Image illisible" });
+    fs.writeFileSync(path.join(dirOf(id), "vent.png"), body);
+    res.json({ ok: true });
   });
   app.delete("/api/avatar/visages/:id", (req, res) => {
     const id = String(req.params.id);
@@ -269,7 +336,7 @@ export function registerAvatar(app: Express) {
     if (!file || !fs.existsSync(son)) return void res.status(404).json({ error: "Son introuvable" });
     if (avatarBusy()) return void res.status(409).json({ error: "Un avatar est déjà en cours de calcul : attends qu'il finisse." });
     const j = newJob("creation", "Préparation");
-    void creer(j, v, son, file);
+    void creer(j, v, son, file, lireOptions(req.body?.options));
     res.json({ id: j.id });
   });
   // … ou son envoyé depuis le PC.
@@ -282,7 +349,13 @@ export function registerAvatar(app: Express) {
     const src = path.join(ENV_DIR, "tmp", `avatar-${j.id}-son`);
     fs.mkdirSync(path.dirname(src), { recursive: true });
     fs.writeFileSync(src, req.body);
-    void creer(j, v, src, String(req.query.nom ?? "son")).finally(() => fs.rmSync(src, { force: true }));
+    let options: unknown = null;
+    try {
+      options = JSON.parse(String(req.query.options ?? "null"));
+    } catch {
+      // réglages illisibles : sans animation
+    }
+    void creer(j, v, src, String(req.query.nom ?? "son"), lireOptions(options)).finally(() => fs.rmSync(src, { force: true }));
     res.json({ id: j.id });
   });
   app.get("/api/avatar/jobs/:id", (req, res) => {

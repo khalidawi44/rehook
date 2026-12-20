@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { sendToMontage } from "../montageQueue";
 import { inputCls } from "./Modal";
+import { EraserCanvas, type EraserHandle } from "./Eraser";
 
 // Avatars parlants : un visage filmé (ou une photo) dit une voix du Labo ou un son du PC.
 // Seule la bouche est refaite ; clignements et mouvements de tête viennent de la vraie vidéo.
 
-type Visage = { id: string; nom: string; personne: string; accordLe: number; video: boolean; durationS: number };
+type Visage = { id: string; nom: string; personne: string; accordLe: number; video: boolean; durationS: number; vent?: boolean };
+type Anim = { tete: number; clignements: boolean; yeux: number; vent: number; bisou: boolean; coeur: { x: number; y: number; envol: boolean } | null; neige: boolean };
 type Son = { kind: "voix" | "musique"; file: string; label: string; url: string };
 type Job = { id: number; kind: "installation" | "creation"; status: "en cours" | "terminé" | "erreur"; progress: number; step: string; error?: string; result?: { captureId: string; url: string; name: string; durationS: number } };
 type Etat = { moteurVoix: boolean; pret: boolean; dossier: string; visages: Visage[]; sons: Son[]; jobs: Job[] };
@@ -29,6 +31,15 @@ export const AvatarPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
   const [accord, setAccord] = useState(false);
   const [envoi, setEnvoi] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Animation d'une photo : tête, clignements, vent, bisou, cœur, neige ; et musique de fond.
+  const [anim, setAnim] = useState<Anim>({ tete: 0.7, clignements: true, yeux: 1, vent: 0.6, bisou: false, coeur: null, neige: false });
+  const [musique, setMusique] = useState("");
+  const [volMusique, setVolMusique] = useState(0.2);
+  const [peindre, setPeindre] = useState(false);
+  const [brosse, setBrosse] = useState(7);
+  const [poserCoeur, setPoserCoeur] = useState(false);
+  const [dim, setDim] = useState({ w: 3, h: 4 });
+  const peintreRef = useRef<EraserHandle>(null);
 
   const load = useCallback(() => j<Etat>("/api/avatar/etat").then(setEtat).catch(() => {}), []);
   useEffect(() => {
@@ -90,16 +101,31 @@ export const AvatarPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
     if (sel === v.id) setSel("");
     load();
   };
+  const garderVent = async () => {
+    const h = peintreRef.current;
+    if (!h || !sel) return;
+    try {
+      if (h.isEmpty()) return notify("Peins d'abord les cheveux (ou ce qui doit bouger au vent).");
+      await j(`/api/avatar/visages/${sel}/vent`, { method: "POST", headers: { "Content-Type": "image/png" }, body: await h.toMask() });
+      setPeindre(false);
+      notify("Zone du vent enregistrée pour ce visage.");
+      load();
+    } catch (e) {
+      notify((e as Error).message);
+    }
+  };
   const creer = async () => {
     if (!sel) return notify("Choisis d'abord un visage.");
+    const photo = etat?.visages.find((v) => v.id === sel)?.video === false;
+    const options = { anim: photo ? anim : null, musique: musique ? { file: musique, volume: volMusique } : null };
     try {
       let r: { id: number };
       if (fichierSon) {
-        r = await j(`/api/avatar/creer-fichier?${new URLSearchParams({ visage: sel, nom: fichierSon.name })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: fichierSon });
+        r = await j(`/api/avatar/creer-fichier?${new URLSearchParams({ visage: sel, nom: fichierSon.name, options: JSON.stringify(options) })}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: fichierSon });
       } else {
         const s = etat?.sons.find((x) => `${x.kind}:${x.file}` === son);
         if (!s) return notify("Choisis une voix ou un son.");
-        r = await j("/api/avatar/creer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visage: sel, son: { kind: s.kind, file: s.file } }) });
+        r = await j("/api/avatar/creer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visage: sel, son: { kind: s.kind, file: s.file }, options }) });
       }
       setJob({ id: r.id, kind: "creation", status: "en cours", progress: 0, step: "Préparation" });
     } catch (e) {
@@ -110,6 +136,7 @@ export const AvatarPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
   const enCours = job?.status === "en cours";
   const fini = job?.kind === "creation" && job.status === "terminé" ? job.result : null;
   const sonChoisi = etat?.sons.find((x) => `${x.kind}:${x.file}` === son);
+  const choisi = etat?.visages.find((v) => v.id === sel) ?? null;
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 sm:pt-4">
@@ -145,7 +172,7 @@ export const AvatarPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
       <section className="space-y-3 rounded-xl border border-zinc-800 p-3">
         <h3 className="font-semibold">1. Mes visages</h3>
         <div className="rounded-lg bg-zinc-900 p-3 text-xs text-zinc-300">
-          <b>Pour un bon résultat</b>, filme 10 à 20 secondes : la personne de face, bouche fermée, qui regarde l'objectif, bien éclairée, sans main ni micro devant la bouche. Elle peut cligner des yeux et bouger un peu la tête, c'est ce qui rendra l'avatar vivant. Une photo marche aussi, mais le visage restera immobile.
+          <b>Pour un bon résultat</b>, filme 10 à 20 secondes : la personne de face, bouche fermée, qui regarde l'objectif, bien éclairée, sans main ni micro devant la bouche. Elle peut cligner des yeux et bouger un peu la tête, c'est ce qui rendra l'avatar vivant. Une photo marche aussi : Rehook peut lui donner vie (tête qui bouge, clignements, vent dans les cheveux, bisou, cœur, neige).
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
           <input value={nom} onChange={(e) => setNom(e.target.value)} placeholder="Nom de ce visage (ex. Présentateur)" className={inputCls} />
@@ -192,8 +219,82 @@ export const AvatarPanel: React.FC<{ notify: (m: string) => void }> = ({ notify 
         <p className="text-xs text-zinc-500">Pour écrire un texte et le faire dire par une voix, passe par l'onglet « 🗣️ Voix » : la création apparaît ensuite dans cette liste. Voix seule de préférence, sans musique forte derrière. 10 minutes au plus.</p>
       </section>
 
+      {choisi && !choisi.video ? (
+        <section className="space-y-3 rounded-xl border border-zinc-800 p-3">
+          <h3 className="font-semibold">3. Donner vie à la photo</h3>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,280px)_1fr]">
+            <div>
+              <div
+                className={`relative overflow-hidden rounded-xl border border-zinc-700 ${poserCoeur ? "cursor-crosshair" : ""}`}
+                onClick={(e) => {
+                  if (!poserCoeur || peindre) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setAnim({ ...anim, coeur: { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, envol: anim.coeur?.envol ?? true } });
+                  setPoserCoeur(false);
+                }}
+              >
+                <img src={`/api/avatar/visages/${choisi.id}/fichier`} alt="" className="block w-full" onLoad={(e) => setDim({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} />
+                {choisi.vent && !peindre && anim.vent > 0 ? <img src={`/api/avatar/visages/${choisi.id}/vent?v=${etat?.jobs.length}`} alt="" className="pointer-events-none absolute inset-0 h-full w-full opacity-30 mix-blend-screen" /> : null}
+                {anim.coeur && !peindre ? <span className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 text-3xl" style={{ left: `${anim.coeur.x * 100}%`, top: `${anim.coeur.y * 100}%` }}>❤️</span> : null}
+                {peindre ? <EraserCanvas ref={peintreRef} w={Math.min(540, dim.w)} h={Math.round((Math.min(540, dim.w) * dim.h) / dim.w)} brush={brosse} baseUrl={choisi.vent ? `/api/avatar/visages/${choisi.id}/vent` : null} /> : null}
+              </div>
+              <p className="mt-1 text-[11px] text-zinc-500">{peindre ? "Peins en rouge les cheveux et tout ce que le vent doit faire bouger." : poserCoeur ? "Clique à l'endroit où le cœur doit flotter (au-dessus d'une main, par exemple)." : "Aperçu de la photo."}</p>
+            </div>
+            <div className="space-y-3 text-sm">
+              <label className="block">Mouvements de tête : {Math.round(anim.tete * 100)} %<input type="range" min={0} max={1} step={0.05} value={anim.tete} onChange={(e) => setAnim({ ...anim, tete: Number(e.target.value) })} className="w-full accent-green-500" /></label>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <label className="flex items-center gap-1"><input type="checkbox" checked={anim.clignements} onChange={(e) => setAnim({ ...anim, clignements: e.target.checked })} className="accent-green-500" /> Clignements des yeux</label>
+                <label className="flex items-center gap-1">Taille des yeux<input type="range" min={0.7} max={1.7} step={0.05} value={anim.yeux} onChange={(e) => setAnim({ ...anim, yeux: Number(e.target.value) })} className="w-24 accent-green-500" title="Plus grand pour un personnage de dessin animé aux grands yeux" /></label>
+              </div>
+              <div className="space-y-1">
+                <label className="block">Vent dans les cheveux : {anim.vent ? `${Math.round(anim.vent * 100)} %` : "aucun"}<input type="range" min={0} max={1} step={0.05} value={anim.vent} onChange={(e) => setAnim({ ...anim, vent: Number(e.target.value) })} className="w-full accent-green-500" /></label>
+                {peindre ? (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <label className="flex items-center gap-1">Brosse<input type="range" min={2} max={20} value={brosse} onChange={(e) => setBrosse(Number(e.target.value))} className="w-20 accent-green-500" /></label>
+                    <button onClick={() => peintreRef.current?.undo()} className="rounded-lg border border-zinc-700 px-2 py-1">↶ Annuler le trait</button>
+                    <button onClick={() => peintreRef.current?.clear()} className="rounded-lg border border-zinc-700 px-2 py-1">Tout enlever</button>
+                    <button onClick={garderVent} className="rounded-lg bg-green-500 px-3 py-1 font-semibold text-black">✅ Garder</button>
+                    <button onClick={() => setPeindre(false)} className="rounded-lg border border-zinc-700 px-2 py-1">Abandonner</button>
+                  </div>
+                ) : (
+                  <button onClick={() => { setPoserCoeur(false); setPeindre(true); }} className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs hover:bg-zinc-800">🖌️ {choisi.vent ? "Retoucher la zone des cheveux" : "Peindre les cheveux"}</button>
+                )}
+                <p className="text-[11px] text-zinc-500">{choisi.vent ? "Zone peinte enregistrée (en clair sur la photo)." : "Sans zone peinte, le vent agit sur le tour du visage. Pour une tresse ou des cheveux longs, peins-les."}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <label className="flex items-center gap-1"><input type="checkbox" checked={!!anim.coeur} onChange={(e) => { setAnim({ ...anim, coeur: e.target.checked ? { x: 0.15, y: 0.4, envol: true } : null }); setPoserCoeur(e.target.checked); }} className="accent-green-500" /> Cœur qui bat</label>
+                {anim.coeur ? (
+                  <>
+                    <button onClick={() => { setPeindre(false); setPoserCoeur(true); }} className="rounded-lg border border-zinc-700 px-2 py-1 text-xs hover:bg-zinc-800">Le placer sur la photo</button>
+                    <label className="flex items-center gap-1"><input type="checkbox" checked={anim.coeur.envol} onChange={(e) => setAnim({ ...anim, coeur: { ...anim.coeur!, envol: e.target.checked } })} className="accent-green-500" /> il s'envole vers l'écran à la fin</label>
+                  </>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <label className="flex items-center gap-1"><input type="checkbox" checked={anim.bisou} onChange={(e) => setAnim({ ...anim, bisou: e.target.checked })} className="accent-green-500" /> Bisou à la fin</label>
+                <label className="flex items-center gap-1"><input type="checkbox" checked={anim.neige} onChange={(e) => setAnim({ ...anim, neige: e.target.checked })} className="accent-green-500" /> Neige qui tombe</label>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       <section className="space-y-3 rounded-xl border border-zinc-800 p-3">
-        <h3 className="font-semibold">3. Créer</h3>
+        <h3 className="font-semibold">Musique de fond (facultatif)</h3>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <select value={musique} onChange={(e) => setMusique(e.target.value)} className={inputCls + " max-w-md"}>
+            <option value="">Aucune musique</option>
+            {etat?.sons.filter((s) => s.kind === "musique").map((s) => (
+              <option key={s.file} value={s.file}>🎵 {s.label}</option>
+            ))}
+          </select>
+          {musique ? <label className="flex items-center gap-1 text-xs">Volume {Math.round(volMusique * 100)} %<input type="range" min={0.05} max={0.8} step={0.05} value={volMusique} onChange={(e) => setVolMusique(Number(e.target.value))} className="w-28 accent-green-500" /></label> : null}
+        </div>
+        <p className="text-xs text-zinc-500">Les musiques viennent de ta bibliothèque (onglet « 🎙️ Studio » ou « Musique » du Montage). Elle joue sous la voix, en boucle si elle est plus courte, et s'efface à la fin.</p>
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-zinc-800 p-3">
+        <h3 className="font-semibold">{choisi && !choisi.video ? "4. Créer" : "3. Créer"}</h3>
         <button onClick={creer} disabled={!etat?.pret || enCours || !sel || (!son && !fichierSon)} className="w-full rounded-xl bg-green-500 px-4 py-3 font-semibold text-black disabled:opacity-40">{enCours && job?.kind === "creation" ? "Calcul en cours…" : "Créer l'avatar parlant"}</button>
         <p className="text-xs text-zinc-500">Sans carte graphique, compte environ une à trois minutes de calcul par minute de vidéo. Rehook ne redémarre pas pendant le calcul.</p>
         {fini ? (

@@ -53,4 +53,5 @@ Rehook est un outil personnel de veille TikTok, de recréation (Remotion) et de 
 ## Avatars parlants (Fabrice, 19/12/2026)
 - Onglet « 🧑 Avatars » : un visage filmé dit une voix, seule la bouche est refaite. Le résultat va dans les Enregistrements de la chaîne.
 - Jamais de visage sans le nom de la personne et sa déclaration d'accord (refus côté serveur, à ne pas retirer). Pas de personnalité publique, pas de personne qui n'a pas donné son accord.
+- Une photo peut être animée (« Donner vie à la photo » : tête, clignements, vent sur une zone peinte, bisou, cœur, neige, musique). Pas de chant, et jamais l'air ni la musique d'un film ou d'une chanson protégée : musique libre ou composée, ou fichier que Fabrice possède et ajoute lui-même.
 - Le modèle (Wav2Lip) est réservé à un usage personnel et non commercial : le dire, ne pas le mettre dans le dépôt (il est téléchargé à l'installation).
