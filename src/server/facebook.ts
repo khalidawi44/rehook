@@ -7,16 +7,31 @@ import type { Express } from "express";
 import { DATA_DIR, ROOT } from "./paths.js";
 import { getSettings } from "./db.js";
 
-const GRAPH = () => `${process.env.FB_GRAPH_BASE || "https://graph.facebook.com"}/${process.env.FB_GRAPH_VERSION || "v23.0"}`;
+export const GRAPH_VERSION = () => process.env.FB_GRAPH_VERSION || "v23.0";
+const GRAPH = () => `${process.env.FB_GRAPH_BASE || "https://graph.facebook.com"}/${GRAPH_VERSION()}`;
 const HIST_DIR = path.join(DATA_DIR, "facebook");
 const key = (chaine: string) => chaine.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
 const tokenOf = (chaine: string) => process.env[`FB_TOKEN_${key(chaine)}`] || "";
 const pageOf = (chaine: string) => process.env[`FB_PAGE_${key(chaine)}`] || "";
 
+export function fbCreds(chaine: string) {
+  return { token: tokenOf(chaine), page: pageOf(chaine) };
+}
 type GraphErr = { error?: { message?: string; code?: number; type?: string } };
-async function graph<T>(pathQs: string, token: string): Promise<T> {
+export async function graph<T>(pathQs: string, token: string): Promise<T> {
   const url = `${GRAPH()}/${pathQs}${pathQs.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(token)}`;
   const r = await fetch(url);
+  const b = (await r.json().catch(() => ({}))) as T & GraphErr;
+  if (!r.ok || (b as GraphErr).error) {
+    const e = (b as GraphErr).error;
+    throw new Error(e?.message ? `Facebook : ${e.message}` : `Facebook : réponse ${r.status}`);
+  }
+  return b;
+}
+
+/** Appel en écriture (POST, paramètres en formulaire). */
+export async function graphPost<T>(p: string, params: Record<string, string>, token: string): Promise<T> {
+  const r = await fetch(`${GRAPH()}/${p}`, { method: "POST", body: new URLSearchParams({ ...params, access_token: token }) });
   const b = (await r.json().catch(() => ({}))) as T & GraphErr;
   if (!r.ok || (b as GraphErr).error) {
     const e = (b as GraphErr).error;

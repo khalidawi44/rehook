@@ -45,6 +45,98 @@ const Courbe: React.FC<{ points: { x: string; y: number }[]; couleur?: string }>
   );
 };
 
+
+type RItem = { id: string; caption: string; date: number; permalink: string; thumb: string | null; status: string; url?: string; error?: string; at?: number };
+type REtat = { connected: boolean; enabled: boolean; heure: string; parJour: number; igUser?: string; items: RItem[]; reste?: number; faitsAujourdhui?: number; error?: string };
+const COUL: Record<string, string> = { "à publier": "text-zinc-300", "en cours": "text-amber-300", publié: "text-green-400", erreur: "text-red-400", ignoré: "text-zinc-500", "déjà sur Facebook": "text-green-600" };
+
+const Republication: React.FC<{ notify: (m: string) => void }> = ({ notify }) => {
+  const [r, setR] = useState<REtat | null>(null);
+  const [occupe, setOccupe] = useState<string | null>(null);
+  const [voirTout, setVoirTout] = useState(false);
+  const load = useCallback(() => j<REtat>("/api/facebook/republication").then(setR).catch((e: Error) => notify(e.message)), [notify]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  const regle = async (b: Partial<Pick<REtat, "enabled" | "heure" | "parJour">>) => {
+    await j("/api/facebook/republication/reglages", { method: "POST", body: JSON.stringify(b) });
+    load();
+  };
+  const action = async (id: string, a: "publier" | "ignorer" | "remettre") => {
+    if (a === "publier" && !confirm("Publier ce reel sur la Page Facebook maintenant ?")) return;
+    setOccupe(id);
+    try {
+      const x = await j<{ ok?: boolean; rien?: boolean; result?: { status: string; error?: string; url?: string } }>(`/api/facebook/republication/${id}/${a}`, { method: "POST" });
+      if (a === "publier") notify(x.rien ? "Rien à publier : tous les reels sont déjà sur la Page." : x.ok ? "Reel publié sur la Page Facebook." : `Refusé par Facebook : ${x.result?.error ?? "erreur"}`);
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setOccupe(null);
+      load();
+    }
+  };
+  if (!r) return <div className="text-sm text-zinc-400">Lecture des reels Instagram…</div>;
+  const visibles = voirTout ? r.items : r.items.filter((i) => i.status === "à publier" || i.status === "erreur" || i.status === "en cours").concat(r.items.filter((i) => !(i.status === "à publier" || i.status === "erreur" || i.status === "en cours")).slice(-3));
+  return (
+    <div className="space-y-3 rounded-xl border border-zinc-700 bg-zinc-900/60 p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold">🔁 Republier mes reels Instagram sur la Page</span>
+        {r.igUser ? <span className="text-sm text-zinc-400">depuis @{r.igUser}, du plus ancien au plus récent</span> : null}
+      </div>
+      {r.error ? <div className="rounded-lg border border-red-700 bg-red-950/40 p-2 text-sm">{r.error}. Vérifie que la clé a les droits <code>instagram_basic</code>, <code>pages_manage_posts</code> et <code>publish_video</code>.</div> : null}
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <button onClick={() => regle({ enabled: !r.enabled })} className={`rounded-lg px-4 py-2 font-semibold ${r.enabled ? "bg-red-700" : "bg-green-600"}`}>
+          {r.enabled ? "⏸ Arrêter la republication" : "▶ Démarrer la republication"}
+        </button>
+        <label className="flex items-center gap-1">
+          chaque jour à
+          <input type="time" value={r.heure} onChange={(e) => regle({ heure: e.target.value })} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1" />
+        </label>
+        <label className="flex items-center gap-1">
+          <select value={r.parJour} onChange={(e) => regle({ parJour: Number(e.target.value) })} className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1">
+            {[1, 2, 3].map((k) => <option key={k} value={k}>{k}</option>)}
+          </select>
+          reel(s) par jour
+        </label>
+        <button disabled={!!occupe || !r.reste} onClick={() => action("suivant", "publier")} className="rounded-lg border border-zinc-600 px-3 py-2 hover:bg-zinc-800 disabled:opacity-50">
+          {occupe === "suivant" ? "Publication…" : "Publier le suivant maintenant"}
+        </button>
+      </div>
+      <div className="text-xs text-zinc-400">
+        {r.reste ?? 0} reel(s) à republier · {r.faitsAujourdhui ?? 0} publié(s) aujourd'hui · {r.enabled ? `en marche, prochain à ${r.heure} (Rehook doit être ouvert)` : "à l'arrêt"}. Un reel déjà présent sur la Page (même texte) est sauté. La republication s'arrête seule quand tout est en ligne.
+      </div>
+      <div className="space-y-2">
+        {visibles.map((i) => (
+          <div key={i.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-zinc-800 p-2 sm:flex-nowrap">
+            {i.thumb ? <img src={i.thumb} alt="" className="h-16 w-12 rounded object-cover" /> : <div className="flex h-16 w-12 items-center justify-center rounded bg-zinc-800">🎬</div>}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm">{i.caption.split("\n")[0] || "Reel sans texte"}</div>
+              <div className="text-xs text-zinc-500">
+                Instagram, {date(i.date)} · <span className={COUL[i.status] ?? ""}>{i.status}</span>
+                {i.error ? <span className="text-red-400"> : {i.error}</span> : null}
+              </div>
+            </div>
+            <div className="flex gap-2 text-xs">
+              {i.url ? <a href={i.url} target="_blank" rel="noreferrer" className="rounded border border-green-700 px-2 py-1 text-green-300">Voir sur Facebook</a> : null}
+              {i.status === "à publier" || i.status === "erreur" ? (
+                <>
+                  <button disabled={!!occupe} onClick={() => action(i.id, "publier")} className="rounded border border-zinc-600 px-2 py-1 hover:bg-zinc-800 disabled:opacity-50">{occupe === i.id ? "…" : "Publier"}</button>
+                  <button disabled={!!occupe} onClick={() => action(i.id, "ignorer")} className="rounded border border-zinc-700 px-2 py-1 text-zinc-400 hover:bg-zinc-800">Ignorer</button>
+                </>
+              ) : i.status === "ignoré" ? (
+                <button onClick={() => action(i.id, "remettre")} className="rounded border border-zinc-700 px-2 py-1 hover:bg-zinc-800">Remettre</button>
+              ) : null}
+            </div>
+          </div>
+        ))}
+      </div>
+      {r.items.length > visibles.length || voirTout ? (
+        <button onClick={() => setVoirTout(!voirTout)} className="text-sm text-green-400 underline">{voirTout ? "Voir moins" : `Voir les ${r.items.length} reels`}</button>
+      ) : null}
+    </div>
+  );
+};
+
 export const FacebookPanel: React.FC<{ notify: (m: string) => void }> = ({ notify }) => {
   const [etat, setEtat] = useState<Etat | null>(null);
   const [charge, setCharge] = useState(false);
@@ -120,7 +212,7 @@ export const FacebookPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
           Sur <a className="text-green-400 underline" href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer">developers.facebook.com/apps</a>, crée une application de type Entreprise (une seule suffit pour toutes tes chaînes).
         </li>
         <li>
-          Ouvre l'<a className="text-green-400 underline" href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noreferrer">Explorateur de l'API Graph</a>, choisis ton application, ajoute les droits <code>pages_show_list</code>, <code>pages_read_engagement</code> et <code>read_insights</code>, puis demande la clé de ta Page.
+          Ouvre l'<a className="text-green-400 underline" href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noreferrer">Explorateur de l'API Graph</a>, choisis ton application, ajoute les droits <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>read_insights</code> et <code>instagram_basic</code> (et, pour que Rehook republie tes reels sur la Page, <code>pages_manage_posts</code> et <code>publish_video</code>), puis demande la clé de ta Page.
         </li>
         <li>Copie la clé et colle-la ci-dessous. Elle est rangée dans E:\REHOOK\.env, jamais affichée ni envoyée ailleurs.</li>
         <li>
@@ -248,6 +340,7 @@ export const FacebookPanel: React.FC<{ notify: (m: string) => void }> = ({ notif
               ))}
             </div>
           </div>
+          <Republication notify={notify} />
           {etat.warnings?.length ? <div className="space-y-1 text-xs text-amber-300">{etat.warnings.map((w, i) => <div key={i}>⚠️ {w}</div>)}</div> : null}
           <div className="text-xs text-zinc-500">Lu le {etat.at ? new Date(etat.at).toLocaleString("fr-FR") : ""} avec l'API officielle de Meta. « - » : chiffre que Meta ne donne pas pour cette publication.</div>
         </>
