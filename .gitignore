@@ -9,3 +9,4 @@ data/public/music/*
 !data/public/music/.gitkeep
 .env
 *.log
+__pycache__/
