@@ -228,7 +228,8 @@ export async function runWatch(): Promise<void> {
 }
 
 /** Import manuel d'une ou plusieurs URL TikTok. */
-export async function importUrls(urls: string[]): Promise<{ ok: number; errors: string[]; ids: number[] }> {
+export async function importUrls(urls: string[], channelId?: string): Promise<{ ok: number; errors: string[]; ids: number[] }> {
+  const target = channelId || getSettings().activeChannel;
   let ok = 0;
   const errors: string[] = [];
   const ids: number[] = [];
@@ -238,7 +239,7 @@ export async function importUrls(urls: string[]): Promise<{ ok: number; errors: 
       const { video, isNew } = upsertVideo(cv);
       // Import manuel : la vidéo va dans la chaîne active, même si elle était déjà dans une autre (Fabrice, 20/12/2026 :
       // une vidéo importée par erreur dans Miftah, réimportée depuis « Galerie des conneries », doit y passer).
-      db.prepare("UPDATE videos SET channel_id = ? WHERE id = ?").run(getSettings().activeChannel, video.id);
+      db.prepare("UPDATE videos SET channel_id = ? WHERE id = ?").run(target, video.id);
       // Marquée « importée » même si elle était déjà connue par un relevé : elle apparaît dans « Mes imports ».
       db.prepare("UPDATE videos SET imported_at = ? WHERE id = ?").run(Math.floor(Date.now() / 1000), video.id);
       detectAlert(video, isNew);

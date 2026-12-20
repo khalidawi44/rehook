@@ -31,6 +31,7 @@ import { feedCards, feedCategories, listCards, stats, toCard, type ListQuery } f
 import { discoveryMode, importUrls, log, runCollection, runState, runWatch, scheduleRefresh } from "./collector.js";
 import { listAlerts, markSeen, unseenCount } from "./alerts.js";
 import { listPacks, loadPack } from "./packs/index.js";
+import { CLOISON, cloisonnementComptes } from "./cloison.js";
 import { allCaptures, appendCapture, beginCapture, deleteCapture, finishCapture, getConvertJob, listCaptures, recoverCaptures, registerCaptureFile, renameCapture, saveCapture, startCaptureConversion, listConvertJobs } from "./captures.js";
 import { ensureChaineDirs, ensureSourceFile, lastSourceError, rangerAnciensDossiers, sourceState, videoTitle } from "./recreate/analyze.js";
 import { MUSIC_DIR, CLIP_EFFECTS, startMontageFormats, allMusicFiles, erasePreview, saveEraseMask, deleteMusic, deleteSticker, getMontage, listMontages, listMusic, listStickers, montageSources, saveMusic, saveSticker, startMontage, montageToMusic, extractMusicFast, startMerge, getMergeJob, listMergeJobs, transcribeMontage, type ClipEffect, type MontageRequest } from "./montage.js";
@@ -344,7 +345,7 @@ app.post(
     const ch = createChannel(name);
     ensureChaineDirs();
     const pack = String(req.body?.pack ?? "");
-    if (pack) await loadPack(pack, log, true);
+    if (pack) await loadPack(pack, log, true, ch.id);
     scheduleRefresh();
     res.json({ channel: ch, ...listChannels() });
   }),
@@ -1116,7 +1117,7 @@ async function recentrageGta6() {
   const removed = Number(db.prepare("DELETE FROM accounts WHERE lower(handle) <> ? AND followed = 1").run(keep).changes);
   db.prepare("UPDATE accounts SET channels = ? WHERE followed = 1").run(JSON.stringify([getSettings().activeChannel]));
   log(`recentrage GTA 6 : ${removed} compte(s) suivi(s) retiré(s) avec leurs vidéos, @${keep} conservé`);
-  const r = await loadPack("gta6", log, true);
+  const r = await loadPack("gta6", log, true, "gta-6");
   console.log(`[rehook] pack gta6 : ${r.accounts} compte(s)`);
   scheduleRefresh();
   await runCollection({ discover: true, refresh: false });
@@ -1144,7 +1145,7 @@ async function rangementChaines() {
   // Vidéos du fil Explorer déjà relevées : elles restent partagées (onglet Fil), rien à faire.
   log(`rangement : @${mine} et ${moved} ancienne(s) vidéo(s) dans la chaîne « Galerie des conneries », chaîne GTA 6 nettoyée`);
   setActiveChannel("gta-6");
-  const r = await loadPack("gta6", log);
+  const r = await loadPack("gta6", log, false, "gta-6");
   log(`rangement : pack GTA 6 rechargé, ${r.accounts} compte(s) suivi(s)`);
   scheduleRefresh();
   runCollection({ discover: true, refresh: false }).catch(() => {});
@@ -1206,10 +1207,7 @@ async function reparationGta6() {
   }
   const vids = Number(db.prepare(`DELETE FROM videos WHERE channel_id = 'gta-6' AND favorite = 0 AND account_id NOT IN (SELECT id FROM accounts WHERE channels LIKE '%"gta-6"%')`).run().changes);
   db.prepare("DELETE FROM accounts WHERE followed = 0 AND id NOT IN (SELECT DISTINCT account_id FROM videos)").run();
-  const active = getSettings().activeChannel;
-  setActiveChannel("gta-6");
-  await loadPack("gta6", log, true);
-  setActiveChannel(active);
+  await loadPack("gta6", log, true, "gta-6");
   log(`réparation : chaîne GTA 6 remise sur son pack, ${removed} compte(s) et ${vids} vidéo(s) hors sujet retirés`);
   scheduleRefresh();
 }
@@ -1220,12 +1218,9 @@ async function youtubeGta6() {
   const s = getSettings();
   saveSettings({ done: [...s.done, YOUTUBE_GTA6] });
   if (!s.channels.some((c) => c.id === "gta-6")) return;
-  const active = s.activeChannel;
-  setActiveChannel("gta-6");
-  const r = await loadPack("gta6", log);
+  const r = await loadPack("gta6", log, false, "gta-6");
   log(`YouTube : pack GTA 6 rechargé (${r.accounts} compte(s), chaînes YouTube comprises)`);
   await runCollection({ discover: true, refresh: false });
-  setActiveChannel(active);
 }
 
 // 14/12/2026 : cloisonnement des chaînes. Ce qui existait avant (sons, enregistrements, projets) est rangé une fois
@@ -1273,6 +1268,13 @@ app.listen(port, () => {
   if (settings.done.includes(RECENTRAGE) && !settings.done.includes(YOUTUBE_GTA6)) {
     // après les autres rangements du démarrage
     setTimeout(() => youtubeGta6().catch((e) => console.error("[rehook] YouTube :", (e as Error).message)), 15_000);
+  }
+  if (!settings.done.includes(CLOISON)) {
+    try {
+      cloisonnementComptes(log);
+    } catch (e) {
+      console.error("[rehook] cloisonnement :", (e as Error).message);
+    }
   }
   if (!settings.done.includes(REPARATION)) {
     reparationGta6().catch((e) => console.error("[rehook] réparation :", (e as Error).message));
