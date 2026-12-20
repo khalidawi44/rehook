@@ -86,37 +86,48 @@ def image(images, i):
 
 
 def trouver_visages(images, modele):
-    """Un cadre de visage par image (le plus grand visage), lissé dans le temps pour que la bouche ne tremble pas."""
+    """Pour chaque image : centre, largeur, hauteur et inclinaison du plus grand visage, lissés dans le temps.
+    L'inclinaison vient de la ligne des yeux : le visage est redressé avant d'être donné au modèle, qui a appris
+    sur des visages droits (une tête penchée donnait une bouche déformée)."""
     h, w = image(images, 0).shape[:2]
-    det = cv2.FaceDetectorYN.create(modele, "", (w, h), 0.6, 0.3, 50)
-    cadres, dernier = [], None
+    det = cv2.FaceDetectorYN.create(modele, "", (w, h), 0.5, 0.3, 50)
+    vus, dernier = [], None
     for i in range(len(images)):
         _, faces = det.detect(image(images, i))
         if faces is not None and len(faces):
-            x, y, fw, fh = max(faces, key=lambda f: f[2] * f[3])[:4]
-            dernier = [x, y, x + fw, y + fh]
-        cadres.append(dernier)
-    if all(c is None for c in cadres):
+            f = max(faces, key=lambda f: f[2] * f[3])
+            x, y, fw, fh = f[:4]
+            ang = np.degrees(np.arctan2(f[7] - f[5], f[6] - f[4]))  # œil droit moins œil gauche de l'image
+            dernier = [x + fw / 2, y + fh / 2, fw, fh, ang if abs(ang) < 50 else 0.0]
+        vus.append(dernier)
+    if all(c is None for c in vus):
         raise SystemExit("ERREUR Aucun visage trouvé. Il faut un visage de face, bien éclairé, assez grand dans l'image.")
-    premier = next(c for c in cadres if c is not None)
-    cadres = np.array([c if c is not None else premier for c in cadres], dtype=np.float32)
-    if len(cadres) > 4:  # moyenne glissante sur 5 images
-        pad = np.pad(cadres, ((2, 2), (0, 0)), mode="edge")
-        cadres = np.stack([pad[i:i + 5].mean(0) for i in range(len(cadres))])
-    out = []
-    for x1, y1, x2, y2 in cadres:
-        fh = y2 - y1
-        y2 += fh * 0.08  # un peu de menton en plus : le modèle en a besoin pour la mâchoire
-        out.append((int(max(0, x1)), int(max(0, y1)), int(min(w, x2)), int(min(h, y2))))
-    return out
+    premier = next(c for c in vus if c is not None)
+    vus = np.array([c if c is not None else premier for c in vus], dtype=np.float32)
+    if len(vus) > 4:  # moyenne glissante sur 5 images
+        pad = np.pad(vus, ((2, 2), (0, 0)), mode="edge")
+        vus = np.stack([pad[i:i + 5].mean(0) for i in range(len(vus))])
+    return [tuple(float(v) for v in c) for c in vus]
 
 
-def masque_bas(hauteur, largeur):
-    """Fondu : on ne garde du visage refait que le bas (bouche, mâchoire), bords adoucis, pour ne pas voir de cadre."""
-    m = np.zeros((hauteur, largeur), np.float32)
-    m[int(hauteur * 0.52):int(hauteur * 0.97), int(largeur * 0.12):int(largeur * 0.88)] = 1.0
-    k = max(3, (min(hauteur, largeur) // 6) | 1)
-    return cv2.GaussianBlur(m, (k, k), 0)[..., None]
+def matrice(cadre):
+    """Transformation qui amène le visage, redressé, dans le carré attendu par le modèle (avec un peu de menton en plus)."""
+    cx, cy, fw, fh, ang = cadre
+    fh2 = fh * 1.08
+    r = np.radians(ang)
+    c, s = np.cos(r), np.sin(r)
+    # centre décalé vers le bas le long de l'axe du visage, pour le menton
+    cx2, cy2 = cx - s * fh * 0.04, cy + c * fh * 0.04
+    sx, sy = IMG / fw, IMG / fh2
+    # rotation de -ang autour du centre, puis mise à l'échelle, puis centrage dans le carré
+    return np.array([[sx * c, sx * s, IMG / 2 - sx * (c * cx2 + s * cy2)], [-sy * s, sy * c, IMG / 2 - sy * (-s * cx2 + c * cy2)]], dtype=np.float32)
+
+
+def masque_bas():
+    """Dans le carré du modèle : on ne garde que le bas du visage (bouche, mâchoire), bords adoucis, pour ne pas voir de cadre."""
+    m = np.zeros((IMG, IMG), np.float32)
+    m[int(IMG * 0.54):int(IMG * 0.96), int(IMG * 0.14):int(IMG * 0.86)] = 1.0
+    return cv2.GaussianBlur(m, (15, 15), 0)
 
 
 def main():
@@ -154,35 +165,35 @@ def main():
          "-i", a.voix, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", a.sortie],
         stdin=subprocess.PIPE)
     print("ETAPE Synchronisation des lèvres", flush=True)
-    masques = {}
+    mk96 = masque_bas()
     for debut in range(0, total, a.lot):
         idx = list(range(debut, min(total, debut + a.lot)))
-        cadres_lot, faces, mels, fonds = [], [], [], []
+        mats, faces, mels, fonds = [], [], [], []
         for i in idx:
             k = ordre[i % len(ordre)]
             f = image(images, k).copy()
-            x1, y1, x2, y2 = cadres[k]
-            faces.append(cv2.resize(f[y1:y2, x1:x2], (IMG, IMG)))
+            M = matrice(cadres[k])
+            faces.append(cv2.warpAffine(f, M, (IMG, IMG), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REFLECT))
             s = int(i * 80.0 / fps)
             m = mel[:, s:s + MEL_STEP] if s + MEL_STEP <= mel.shape[1] else mel[:, -MEL_STEP:]
             mels.append(m)
             fonds.append(f)
-            cadres_lot.append((x1, y1, x2, y2))
+            mats.append(M)
         fa = np.asarray(faces)
         masque = fa.copy()
         masque[:, IMG // 2:] = 0  # le modèle reçoit le visage sans sa moitié basse, plus le visage entier comme repère
         x = torch.from_numpy(np.concatenate((masque, fa), axis=3).transpose(0, 3, 1, 2).astype(np.float32) / 255.0).to(device)
         ms = torch.from_numpy(np.asarray(mels)[:, None]).to(device)
         pred = (modele(ms, x).cpu().numpy().transpose(0, 2, 3, 1) * 255.0)
-        for p, f, (x1, y1, x2, y2) in zip(pred, fonds, cadres_lot):
-            bw, bh = x2 - x1, y2 - y1
-            neuf = cv2.resize(p.astype(np.uint8), (bw, bh), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+        for p, f, M in zip(pred, fonds, mats):
+            # Le visage refait est reposé à sa place, avec son inclinaison, et fondu dans l'image d'origine.
+            inv = cv2.WARP_INVERSE_MAP | cv2.INTER_CUBIC
+            neuf = cv2.warpAffine(p.astype(np.float32), M, (w, h), flags=inv, borderMode=cv2.BORDER_CONSTANT)
+            mk = cv2.warpAffine(mk96, M, (w, h), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)[..., None]
             # Le modèle travaille en petit (96 pixels) : un peu de netteté rendue après agrandissement.
-            neuf = np.clip(cv2.addWeighted(neuf, 1.6, cv2.GaussianBlur(neuf, (0, 0), max(1.0, bw / 96.0)), -0.6, 0), 0, 255)
-            if (bh, bw) not in masques:
-                masques[(bh, bw)] = masque_bas(bh, bw)
-            mk = masques[(bh, bw)]
-            f[y1:y2, x1:x2] = (neuf * mk + f[y1:y2, x1:x2].astype(np.float32) * (1 - mk)).astype(np.uint8)
+            ech = max(1.0, 1.0 / max(1e-6, float(np.hypot(M[0, 0], M[0, 1]))))
+            neuf = np.clip(cv2.addWeighted(neuf, 1.6, cv2.GaussianBlur(neuf, (0, 0), ech), -0.6, 0), 0, 255)
+            f[:] = (neuf * mk + f.astype(np.float32) * (1 - mk)).astype(np.uint8)
             enc.stdin.write(f.tobytes())
         print(f"PROGRESS {min(0.99, (debut + len(idx)) / total):.3f}", flush=True)
     enc.stdin.close()
