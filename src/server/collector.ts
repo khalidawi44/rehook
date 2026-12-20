@@ -1,4 +1,5 @@
 // Orchestration des relevés.
+import { suivreChaine } from "./recreate/analyze.js";
 // - Découverte (toutes les N minutes) : comptes suivis, hashtags, mots-clés.
 // - Veille (toutes les 2 minutes par défaut) : relecture des compteurs des
 //   vidéos récentes, détection « ça explose », alertes.
@@ -240,6 +241,7 @@ export async function importUrls(urls: string[], channelId?: string): Promise<{ 
       // Import manuel : la vidéo va dans la chaîne active, même si elle était déjà dans une autre (Fabrice, 20/12/2026 :
       // une vidéo importée par erreur dans Miftah, réimportée depuis « Galerie des conneries », doit y passer).
       db.prepare("UPDATE videos SET channel_id = ? WHERE id = ?").run(target, video.id);
+      suivreChaine(video.id);
       // Marquée « importée » même si elle était déjà connue par un relevé : elle apparaît dans « Mes imports ».
       db.prepare("UPDATE videos SET imported_at = ? WHERE id = ?").run(Math.floor(Date.now() / 1000), video.id);
       detectAlert(video, isNew);

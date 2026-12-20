@@ -19,7 +19,7 @@ Rehook est un outil personnel de veille TikTok, de recréation (Remotion) et de 
 - Chemins pour l'utilisateur : toujours complets (ex. `E:\REHOOK\data\lanceur.log`).
 
 ## Données
-- Vidéos d'origine rangées par chaîne puis par genre (Fabrice, 18/12 et 20/12/2026) : `REHOOK-sources\<Chaîne>\<Genre>\<titre> [n°].mp4`. Chaînes : GTA 6, Galerie des conneries, Alliance Group, Miftah (un dossier par chaîne, créé tout seul). Genres : Nasheeds, Documentaires, Voix masculines, Voix féminines, Autres. Jamais de dossier par vidéo, par plateforme ou par compte. Une vidéo réimportée depuis une autre chaîne passe dans cette chaîne et son fichier suit. Rien de personnel ou familial dans Miftah.
+- Vidéos d'origine rangées par chaîne puis par genre (Fabrice, 18/12 et 20/12/2026) : `REHOOK-sources\<Chaîne>\<Genre>\<titre> [n°].mp4`. Chaînes : GTA 6, Galerie des conneries, Alliance Group, Miftah (un dossier par chaîne, créé tout seul). Genres : Nasheeds, Documentaires, Voix masculines, Voix féminines, Autres. Jamais de dossier par vidéo, par plateforme ou par compte. Une vidéo réimportée depuis une autre chaîne passe dans cette chaîne et son fichier suit. Le dossier fait foi : une vidéo glissée à la main dans le dossier d'une autre chaîne passe dans cette chaîne au démarrage. Rien de personnel ou familial dans Miftah.
 - Tout ce qui est relevé (vidéos, comptes, rendus, captures, musiques) vit dans `data/` : à sauvegarder, jamais commité.
 - Les packs de démarrage (`src/server/packs/*.json`) ne contiennent que des comptes vérifiés, avec la date de vérification dans la description.
 

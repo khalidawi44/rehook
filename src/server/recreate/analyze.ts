@@ -214,10 +214,40 @@ const rmEmpty = (d: string) => {
     // ignoré
   }
 };
+/** Le dossier fait foi : une vidéo que Fabrice a glissée à la main dans le dossier d'une autre chaîne passe dans cette chaîne
+ * (Fabrice, 20/12/2026 : la Reine des Neiges glissée de Miftah vers « Galerie des conneries »). */
+export function chainesDepuisDossiers(): number {
+  const byName = new Map(getSettings().channels.map((c) => [clean(c.name, 50), c.id] as const));
+  let n = 0;
+  fileIndex = null;
+  for (const [id, file] of indexFiles()) {
+    const rel = path.relative(ANALYSIS_DIR, file).split(path.sep);
+    if (rel.length !== 3) continue; // « chaîne\genre\fichier » seulement
+    const ch = byName.get(rel[0]);
+    if (!ch) continue;
+    n += Number(db.prepare("UPDATE videos SET channel_id = ? WHERE id = ? AND (channel_id IS NULL OR channel_id <> ?)").run(ch, id, ch).changes);
+  }
+  return n;
+}
+/** Après un changement de chaîne (réimport) : si le fichier existe déjà, il part tout de suite dans le dossier de sa chaîne. */
+export function suivreChaine(videoId: number): void {
+  try {
+    if (!indexFiles().has(videoId)) return;
+    const v = db.prepare("SELECT * FROM videos WHERE id = ?").get(videoId) as VideoRow | undefined;
+    if (v) videoFileIn("", v);
+  } catch {
+    // fichier ouvert : rangé au prochain démarrage
+  }
+}
 /** Au démarrage : tout ancien rangement est remis par chaîne puis par genre, et les dossiers vides sont retirés. */
 export function rangerAnciensDossiers(): number {
   if (!fs.existsSync(ANALYSIS_DIR)) return 0;
   ensureChaineDirs();
+  try {
+    chainesDepuisDossiers();
+  } catch {
+    // base occupée : au prochain démarrage
+  }
   const get = (id: number) => db.prepare("SELECT * FROM videos WHERE id = ?").get(id) as VideoRow | undefined;
   let n = 0;
   const walk = (d: string, depth: number) => {
