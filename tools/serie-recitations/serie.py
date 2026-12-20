@@ -22,7 +22,8 @@ NOMS = {"Alafasy_128kbps": "Mishary Rashid Al-Afasy", "Minshawy_Murattal_128kbps
 FPS = 30
 SHOT = 11.0      # durée d'un plan, comme la référence (10 à 13 s)
 XF = 0.8         # fondu enchaîné
-TAIL = 3.2       # écran miftahcoran.fr après la récitation
+TAIL = 3.2       # écran de fin (remplacé par la durée de la voix de fin si --fin est donné)
+FIN_GAP = 0.5
 
 
 def sh(cmd):
@@ -149,9 +150,13 @@ async def pages(p, ev, fin, work, mif, logo):
             sg["png"] = f"{work}/tx/{i:03d}.png"
             await pg.screenshot(path=sg["png"], omit_background=True)
         end = f"""<html><head><style>{css}
-.e{{position:absolute;top:640px;width:100%;text-align:center}}.e img{{width:380px}}
-.s{{font:700 70px Atk;color:#fff;margin-top:30px;text-shadow:0 3px 16px #000}}.t{{font:400 42px/1.4 Atk;color:#e8c766;margin-top:20px;text-shadow:0 2px 12px #000}}
-</style></head><body><div class="e"><img src="{lg}"><div class="s">miftahcoran.fr</div><div class="t">Apprendre l'arabe et la religion<br>Gratuit, et ça le restera</div></div></body></html>"""
+.e{{position:absolute;top:330px;left:80px;right:80px;text-align:center}}.e img{{width:300px}}
+.q{{font:700 58px/1.3 Atk;color:#fff;margin:40px 0 0;text-shadow:0 3px 16px #000}}
+.h{{font:400 38px/1.45 Atk;color:rgba(255,255,255,.88);margin-top:60px;text-shadow:0 2px 12px #000}}.h small{{display:block;font-size:28px;color:#e8c766;margin-top:10px}}
+.s{{font:700 74px Atk;color:#fff;margin-top:70px;text-shadow:0 3px 16px #000}}.t{{font:400 40px/1.4 Atk;color:#e8c766;margin-top:16px;text-shadow:0 2px 12px #000}}
+</style></head><body><div class="shade" style="top:200px;height:1500px"></div><div class="e"><img src="{lg}"><div class="q">{p['q'].replace(' ?', '&nbsp;?')}</div>
+<div class="h">« Celui qui indique un bien a la même récompense que celui qui le fait. »<small>Le Prophète ﷺ, Sahîh Muslim 1893</small></div>
+<div class="s">miftahcoran.fr</div><div class="t">Apprendre l'arabe et la religion<br>Gratuit, et ça le restera</div></div></body></html>"""
         await pg.set_content(end)
         await pg.evaluate("document.fonts.ready")
         await pg.wait_for_timeout(150)
@@ -284,6 +289,8 @@ def main():
     ap.add_argument("--logo", default=os.environ.get("MIFTAH_LOGO", "/tmp/logo.png"))
     ap.add_argument("--only", default="")
     ap.add_argument("--work", default="/tmp/serie-work")
+    ap.add_argument("--fin", default=os.path.join(HERE, "fin-voix.wav"), help="voix de fin (rideau miftahcoran.fr)")
+    ap.add_argument("--skip", default="", help="numéros à ne pas refaire")
     a = ap.parse_args()
     P = json.load(open(f"{HERE}/passages.json"))
     clips = sorted(os.path.join(d, f) for d in a.clips for f in os.listdir(d)
@@ -291,6 +298,8 @@ def main():
     only = {int(x) for x in a.only.split(",") if x}
     for i, p in enumerate(P, 1):
         if only and i not in only:
+            continue
+        if i in {int(x) for x in a.skip.split(",") if x}:
             continue
         name = f"{i:02d}-{slug(p)}"
         dst = f"{a.out}/{name}"
@@ -301,13 +310,21 @@ def main():
         subprocess.run(["rm", "-rf", work]);os.makedirs(work)
         print(name, "…", flush=True)
         voix, ev, fin = audio(p, f"{a.work}/cache", work, a.miftah)
+        global TAIL
+        if a.fin and os.path.exists(a.fin):
+            TAIL = FIN_GAP + duree(a.fin) + 0.6
+            # voix de la récitation, un court silence, puis la fin dite par le narrateur
+            sh(["ffmpeg", "-v", "error", "-y", "-i", voix, "-i", a.fin, "-filter_complex",
+                f"[0:a]atrim=0:{fin:.3f},afade=t=out:st={fin - 0.6:.3f}:d=0.6,apad=pad_dur={FIN_GAP}[r];[1:a]aresample=44100,aformat=channel_layouts=stereo[f];[r][f]concat=n=2:v=0:a=1[o]",
+                "-map", "[o]", f"{work}/voix-fin.wav"])
+            voix = f"{work}/voix-fin.wav"
         total = fin + TAIL
         segs = asyncio.run(pages(p, ev, fin, work, a.miftah, a.logo))
         fondv, plans = fond(p, i, clips, total, work)
         tmp = f"{dst}/{name}.tmp.mp4"
         sh(["ffmpeg", "-v", "error", "-y", "-i", fondv, "-f", "concat", "-safe", "0", "-i", f"{work}/tx.ffconcat", "-i", voix,
-            "-filter_complex", f"[1:v]fps={FPS},format=rgba[t];[0:v][t]overlay=0:0:eof_action=pass,format=yuv420p[v];"
-            f"[2:a]atrim=0:{fin:.3f},afade=t=out:st={fin - 0.6:.3f}:d=0.6,apad=whole_dur={total:.3f},aresample=44100[a]",
+            "-filter_complex", f"[1:v]fps={FPS},format=rgba[t];[0:v][t]overlay=0:0:eof_action=pass,format=yuv420p[v];" +
+            (f"[2:a]apad=whole_dur={total:.3f},aresample=44100[a]" if voix.endswith("voix-fin.wav") else f"[2:a]atrim=0:{fin:.3f},afade=t=out:st={fin - 0.6:.3f}:d=0.6,apad=whole_dur={total:.3f},aresample=44100[a]"),
             "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", str(FPS),
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", tmp])
         os.replace(tmp, f"{dst}/{name}.mp4")
