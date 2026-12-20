@@ -266,3 +266,8 @@ Côté code :
 ## Veille TikTok par le navigateur connecté (20/12/2026)
 - Constat : la découverte automatique (comptes suivis, hashtags, recherches) passait toujours par un Chromium anonyme, à qui TikTok renvoie des listes vides : la veille restait à 0 alors que l'onglet Équipe affichait « connecté ».
 - Correction : la découverte utilise le navigateur connecté (profil data/navigateur-publication) en arrière-plan, au plus une fois toutes les 20 minutes (limiter le risque que TikTok repère le compte comme un robot) ; entre deux, l'anonyme.
+
+## Série de récitations façon reel (20/12/2026)
+- Veille TikTok : la récitation qui perce le plus est Al-'Ankabût 29:56-58 (Abdulrahman Mossad, @chahr_2, 54,4 M de vues). Raison principale vérifiée : compte usine (1594 vidéos, 2,2 par jour, 605 au-dessus d'1 M), même ambiance sombre, voix dès la 1re seconde, fin qui boucle. Ses taux (13,6 % de j'aime) sont sous la médiane du compte : la vidéo a été montrée très loin, pas « plus aimée ».
+- Décision de Fabrice : série de 30 vidéos sur ce modèle. Outil : tools/serie-recitations (passages.json + serie.py). Plans d'ambiance (chambre la nuit, bougie, Coran ouvert, rideau au vent) à filmer par Fabrice ; en attendant, paysages sombres de miftah-clips.
+- Le clip staged « paysage-dunes-rouges-ciel-rose » de l'ancienne copie montrait des ours polaires ; la version du PC est différente. Toujours regarder un clip avant de l'utiliser.
