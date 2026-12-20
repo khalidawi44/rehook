@@ -60,7 +60,7 @@ def lire_visage(path, cote_max):
     fps = fps if 10 <= fps <= 60 else 25.0
     pas = 2 if fps > 31 else 1  # 50 ou 60 images par seconde : une sur deux suffit
     out, n = [], 0
-    while len(out) < 900:  # 30 s au plus
+    while len(out) < 1500:  # une minute au plus
         ok, f = cap.read()
         if not ok:
             break
@@ -86,28 +86,51 @@ def image(images, i):
 
 
 def trouver_visages(images, modele):
-    """Pour chaque image : centre, largeur, hauteur et inclinaison du plus grand visage, lissés dans le temps.
+    """Pour chaque image : centre, largeur, hauteur et inclinaison du plus grand visage, lissés dans le temps,
+    ou rien s'il n'y a pas de visage (la bouche n'est alors pas touchée).
     L'inclinaison vient de la ligne des yeux : le visage est redressé avant d'être donné au modèle, qui a appris
     sur des visages droits (une tête penchée donnait une bouche déformée)."""
     h, w = image(images, 0).shape[:2]
     det = cv2.FaceDetectorYN.create(modele, "", (w, h), 0.5, 0.3, 50)
-    vus, dernier = [], None
+    vus = []
     for i in range(len(images)):
         _, faces = det.detect(image(images, i))
         if faces is not None and len(faces):
             f = max(faces, key=lambda f: f[2] * f[3])
             x, y, fw, fh = f[:4]
             ang = np.degrees(np.arctan2(f[7] - f[5], f[6] - f[4]))  # œil droit moins œil gauche de l'image
-            dernier = [x + fw / 2, y + fh / 2, fw, fh, ang if abs(ang) < 50 else 0.0]
-        vus.append(dernier)
+            vus.append([x + fw / 2, y + fh / 2, fw, fh, ang if abs(ang) < 50 else 0.0] if fw >= 40 else None)
+        else:
+            vus.append(None)
     if all(c is None for c in vus):
         raise SystemExit("ERREUR Aucun visage trouvé. Il faut un visage de face, bien éclairé, assez grand dans l'image.")
-    premier = next(c for c in vus if c is not None)
-    vus = np.array([c if c is not None else premier for c in vus], dtype=np.float32)
-    if len(vus) > 4:  # moyenne glissante sur 5 images
-        pad = np.pad(vus, ((2, 2), (0, 0)), mode="edge")
-        vus = np.stack([pad[i:i + 5].mean(0) for i in range(len(vus))])
-    return [tuple(float(v) for v in c) for c in vus]
+    if len(vus) == 1:
+        return [tuple(float(v) for v in vus[0])]
+    # Un trou d'une ou deux images dans une suite de visages : on reprend le cadre voisin.
+    for i in range(len(vus)):
+        if vus[i] is None:
+            avant = next((vus[k] for k in range(i - 1, max(-1, i - 3), -1) if vus[k] is not None), None)
+            apres = next((vus[k] for k in range(i + 1, min(len(vus), i + 3)) if vus[k] is not None), None)
+            if avant is not None and apres is not None and abs(avant[0] - apres[0]) < avant[2] * 0.5:
+                vus[i] = [(a + b) / 2 for a, b in zip(avant, apres)]
+    # Lissage par suites continues : jamais à travers un changement de plan (visage absent ou qui saute d'un coup).
+    out, debut = [None] * len(vus), 0
+    while debut < len(vus):
+        if vus[debut] is None:
+            debut += 1
+            continue
+        fin = debut
+        while fin + 1 < len(vus) and vus[fin + 1] is not None and abs(vus[fin + 1][0] - vus[fin][0]) < vus[fin][2] * 0.6 and abs(vus[fin + 1][1] - vus[fin][1]) < vus[fin][3] * 0.6:
+            fin += 1
+        suite = np.array(vus[debut:fin + 1], dtype=np.float32)
+        if len(suite) > 4:
+            pad = np.pad(suite, ((2, 2), (0, 0)), mode="edge")
+            suite = np.stack([pad[i:i + 5].mean(0) for i in range(len(suite))])
+        if len(suite) >= 4:  # un visage vu moins de 4 images de suite : sans doute une fausse détection
+            for k, c in enumerate(suite):
+                out[debut + k] = tuple(float(v) for v in c)
+        debut = fin + 1
+    return out
 
 
 def matrice(cadre):
@@ -172,8 +195,9 @@ def main():
         for i in idx:
             k = ordre[i % len(ordre)]
             f = image(images, k).copy()
-            M = matrice(cadres[k])
-            faces.append(cv2.warpAffine(f, M, (IMG, IMG), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REFLECT))
+            # Pas de visage sur cette image (plan large, autre plan) : elle passe telle quelle.
+            M = matrice(cadres[k]) if cadres[k] is not None else None
+            faces.append(cv2.warpAffine(f, M, (IMG, IMG), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REFLECT) if M is not None else np.zeros((IMG, IMG, 3), np.uint8))
             s = int(i * 80.0 / fps)
             m = mel[:, s:s + MEL_STEP] if s + MEL_STEP <= mel.shape[1] else mel[:, -MEL_STEP:]
             mels.append(m)
@@ -186,6 +210,9 @@ def main():
         ms = torch.from_numpy(np.asarray(mels)[:, None]).to(device)
         pred = (modele(ms, x).cpu().numpy().transpose(0, 2, 3, 1) * 255.0)
         for p, f, M in zip(pred, fonds, mats):
+            if M is None:
+                enc.stdin.write(f.tobytes())
+                continue
             # Le visage refait est reposé à sa place, avec son inclinaison, et fondu dans l'image d'origine.
             inv = cv2.WARP_INVERSE_MAP | cv2.INTER_CUBIC
             neuf = cv2.warpAffine(p.astype(np.float32), M, (w, h), flags=inv, borderMode=cv2.BORDER_CONSTANT)
