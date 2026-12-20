@@ -151,7 +151,7 @@ async function collectFromPages(
         log(
           logged
             ? `navigateur : TikTok a répondu par des listes vides même connecté (${emptyLists}). Ouvre « Connecter mes comptes » et vérifie que TikTok n'affiche pas une vérification (puzzle).`
-            : `navigateur : TikTok a répondu par des listes vides (${emptyLists}) car le navigateur n'est pas connecté. Clique « Connecter mes comptes » dans l'onglet Équipe et connecte-toi à TikTok.`,
+            : `navigateur : TikTok a répondu par des listes vides (${emptyLists}) au navigateur anonyme. Si tu es connecté (onglet Équipe, « Connecter mes comptes »), la lecture passe par ton navigateur connecté au plus une fois toutes les 20 minutes ; sinon connecte-toi à TikTok.`,
         );
       out.push(...[...items.values()].slice(0, perPage));
     }
@@ -246,11 +246,12 @@ export async function browserCollectHashtag(tag: string, perPage: number, log: L
   return collectFromPages([{ url: `https://www.tiktok.com/tag/${encodeURIComponent(t)}`, source: "hashtag", tag: t.toLowerCase() }], perPage, log, useLogged);
 }
 
-export async function browserCollectKeyword(keyword: string, perPage: number, log: Logger) {
+export async function browserCollectKeyword(keyword: string, perPage: number, log: Logger, useLogged = false) {
   return collectFromPages(
     [{ url: `https://www.tiktok.com/search/video?q=${encodeURIComponent(keyword)}`, source: "keyword" }],
     perPage,
     log,
+    useLogged,
   );
 }
 

@@ -86,11 +86,16 @@ async function discover(): Promise<CollectedVideo[]> {
     if (followed.length) out.push(...(await apifyCollect({ profiles: followed }, per, log)));
     return out;
   }
+  // TikTok sert des listes vides au navigateur anonyme : la découverte passe par le navigateur connecté
+  // (« Connecter mes comptes »), en arrière-plan. Pour ne pas faire repérer le compte comme un robot,
+  // au plus une lecture connectée toutes les 20 minutes ; entre deux, le navigateur anonyme (Fabrice, 20/12/2026).
+  const useLogged = Date.now() - lastLoggedRun >= LOGGED_GAP_MS;
+  if (useLogged) lastLoggedRun = Date.now();
   for (const h of followed) {
     runState.step = `compte @${h}`;
     try {
       // Comptes suivis : on lit toutes leurs vidéos récentes (réglage « Vidéos par compte suivi »), sans tri de viralité.
-      out.push(...(await browserCollectAccount(h, Math.max(per, settings.videosPerAccount), log)));
+      out.push(...(await browserCollectAccount(h, Math.max(per, settings.videosPerAccount), log, useLogged)));
     } catch (e) {
       log(`compte @${h} : ${(e as Error).message}`);
       if (/Playwright n'est pas installé|Executable doesn't exist/.test((e as Error).message)) break;
@@ -99,7 +104,7 @@ async function discover(): Promise<CollectedVideo[]> {
   for (const tag of settings.hashtags) {
     runState.step = `hashtag #${tag}`;
     try {
-      out.push(...(await browserCollectHashtag(tag, per, log)));
+      out.push(...(await browserCollectHashtag(tag, per, log, useLogged)));
     } catch (e) {
       log(`hashtag #${tag} : ${(e as Error).message}`);
       break;
@@ -108,7 +113,7 @@ async function discover(): Promise<CollectedVideo[]> {
   for (const kw of settings.keywords) {
     runState.step = `recherche « ${kw} »`;
     try {
-      out.push(...(await browserCollectKeyword(kw, per, log)));
+      out.push(...(await browserCollectKeyword(kw, per, log, useLogged)));
     } catch (e) {
       log(`recherche « ${kw} » : ${(e as Error).message}`);
       break;
@@ -134,6 +139,9 @@ async function discover(): Promise<CollectedVideo[]> {
   }
   return out;
 }
+
+let lastLoggedRun = 0;
+const LOGGED_GAP_MS = 20 * 60_000;
 
 /** Relit les pages des vidéos récentes : un relevé de plus, et détection d'alerte. */
 async function refreshStats(maxVideos: number, delayMs: number): Promise<{ ok: number; total: number; alerts: number }> {
