@@ -3,7 +3,7 @@ import { IS_STATIC } from "../staticApi";
 
 // Écran d'accueil : on choisit ce qu'on veut faire. Trois familles, dans l'ordre du travail : trouver, créer, publier.
 
-export type HomeTarget = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "alerts" | "studio" | "recorder" | "montage" | "jobs" | "planning" | "import" | "avatar";
+export type HomeTarget = "feed" | "viral" | "all" | "saved" | "followed" | "accounts" | "alerts" | "studio" | "recorder" | "montage" | "jobs" | "planning" | "import" | "avatar" | "facebook";
 type Tile = { to: HomeTarget; icon: string; title: string; text: string; badge?: string | number | null; alert?: boolean; pc?: boolean };
 
 export const HomePanel: React.FC<{
@@ -43,6 +43,7 @@ export const HomePanel: React.FC<{
       color: "from-emerald-500/25 to-teal-500/5 border-emerald-500/30",
       tiles: [
         { to: "planning", icon: "📅", title: "Planning", text: "Préparer les textes et programmer les publications.", pc: true },
+        { to: "facebook", icon: "📘", title: "Facebook", text: "Abonnés, vues des reels et réactions de la Page de la chaîne.", pc: true },
         { to: "accounts", icon: "📇", title: "Comptes", text: "Ajouter ou retirer les comptes surveillés." },
         { to: "all", icon: "🎞️", title: "Toutes les vidéos", text: "Tout ce qui a été relevé, avec les filtres.", badge: counts.total },
       ],

@@ -59,6 +59,7 @@ import { authEnabled, installAuth } from "./auth.js";
 import { CLIPS_DIR as MIFTAH_CLIPS, miftahJobs, registerMiftah } from "./miftah/index.js";
 import { registerVoix } from "./voix/index.js";
 import { registerEquipe } from "./miftah/equipe.js";
+import { registerFacebook } from "./facebook.js";
 import { autoExitEnabled, busy, installLifecycle } from "./lifecycle.js";
 import { applyUpdate, checkUpdate, scheduleUpdateChecks, updatable, updateState } from "./update.js";
 import { generateTexts, getPublication, listPublications, postizChannels, postizEnabled, postizPublish, resolvePublishSource, savePublication, TextsSchema, type Publication, type PublishSource } from "./publish.js";
@@ -464,6 +465,7 @@ setTimeout(() => {
   }
 }, 3000);
 registerEquipe(app);
+registerFacebook(app);
 
 app.post("/api/recreate", (req, res) => {
   const videoId = Number(req.body?.videoId);
