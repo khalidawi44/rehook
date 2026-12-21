@@ -147,6 +147,7 @@ export async function review(p: Post): Promise<Post["checks"]> {
   if (!/Muslim 1893/.test(p.texts.tiktok)) problems.push("Hadith de fin sans sa source (Muslim 1893).");
   if (!/https:\/\/miftahcoran\.fr/.test(p.texts.tiktok)) problems.push("Lien https://miftahcoran.fr absent.");
   if (!/#coran/.test(p.texts.tiktok)) problems.push("Hashtags absents.");
+  for (const [res, txt] of Object.entries(p.texts)) if (typeof txt === "string" && (txt.match(/#[\p{L}\p{N}_]+/gu) || []).length > 5) problems.push(`Plus de 5 hashtags (${res}).`);
   if (/\b(IA|intelligence artificielle|Claude|ChatGPT)\b/.test(all)) problems.push("Mention d'une IA dans les textes.");
   if (!p.platforms.length) problems.push("Aucun réseau choisi.");
   // Relecture par Claude : ton, règles religieuses (sans pouvoir garantir les faits).
