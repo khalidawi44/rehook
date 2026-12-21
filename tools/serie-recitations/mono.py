@@ -21,7 +21,7 @@ def main(cfg_path, clips_dir, out_dir, idx=0):
     s = c["sourate"]
     A = json.load(open(f"{mif}/s/{s:03d}.json"))
     vs = sorted({v for v, _ in c["passes"]})
-    p = {"seg": [[s, vs[0], vs[-1]]], "titre": c["titre"], "q": c["q"], "rec": c["rec"], "mot": c.get("mot", False), "accroche": c.get("accroche", "")}
+    p = {"seg": [[s, vs[0], vs[-1]]], "titre": c["titre"], "q": c["q"], "rec": c["rec"], "mot": c.get("mot", False), "accroche": c.get("accroche", ""), "plans": c.get("plans")}
     ev = []
     for v, ts in c["passes"]:
         ws = [w["a"] for w in A["ay"][v - 1]]

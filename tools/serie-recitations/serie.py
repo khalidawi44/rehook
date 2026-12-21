@@ -185,8 +185,8 @@ def fond(p, idx, clips, total, work):
     """Plans lents et sombres, enchaînés en fondu. Chaque vidéo pioche d'autres plans que la précédente."""
     n = max(2, math.ceil((total + XF) / (SHOT - XF)))
     h = int(hashlib.md5(str(idx).encode()).hexdigest(), 16)
-    start = (idx * 7) % len(clips)
-    pick = [clips[(start + k * 3 + (h >> k) % 2) % len(clips)] for k in range(n)]
+    start = (idx * 7) % max(1, len(clips))
+    pick = [clips[(start + k * 3 + (h >> k) % 2) % len(clips)] for k in range(n)] if clips else []
     # Banque rangée par rubrique (préfixe « rubrique-… ») : on suit l'ordre de la vidéo de référence
     # (thé, Médine, rideau, Coran, bougie), en changeant de plan d'une vidéo à l'autre.
     ORDRE = ["the", "medine", "rideau", "coran", "bougie"]
@@ -210,38 +210,48 @@ def fond(p, idx, clips, total, work):
             alt = clips[(clips.index(c) + r) % len(clips)]
         seen.add(alt)
         uniq.append(alt)
+    # plans imposés (« plans » : [{"f": chemin, "t": début dans la vidéo, "ss": départ dans le clip, "clair": bool}]) :
+    # chaque plan commence au mot qu'il illustre (règle n° 1 : on voit ce qui est récité)
+    imp = p.get("plans")
+    if imp:
+        uniq = [x["f"] for x in imp]
+        cuts = [x["t"] for x in imp][1:]
+        durs = [(cuts[k] if k < len(cuts) else total) - imp[k]["t"] + (XF if k < len(cuts) else 0) for k in range(len(imp))]
     files = []
     for k, c in enumerate(uniq):
-        d = SHOT
+        d = durs[k] if imp else SHOT
         cd = duree(c)
         slow = max(1.0, min(1.8, (d + 0.5) / max(cd - 0.6, 0.5)))  # lent, comme la référence
         ss = 0.3 if cd * slow < d + 1 else ((h >> (k + 3)) % 100) / 100 * (cd - d / slow - 0.3) + 0.3
+        if imp:
+            slow = imp[k].get("lent") or max(1.0, min(1.8, (d + 0.2) / max(cd - imp[k].get("ss", 0.3) - 0.3, 0.5)))
+            ss = imp[k].get("ss", 0.3)
         z = 0.06
         vf = (f"setpts={slow:.3f}*(PTS-STARTPTS),fps={FPS},"
               f"scale=w='ceil(max(1080/iw,1920/ih)*iw*(1+{z}*t/{d})/2)*2':h='ceil(max(1080/iw,1920/ih)*ih*(1+{z}*t/{d})/2)*2':eval=frame:flags=bicubic,"
               f"crop=1080:1920:x='(iw-1080)/2':y='(ih-1920)/2',"
-              f"eq=brightness=-0.17:contrast=1.04:saturation=0.72,colorbalance=rs=0.05:gs=0.01:bs=-0.05:rh=0.04:bh=-0.04,"
-              f"vignette=PI/3.6,format=yuv420p")
+              + (f"eq=brightness=0.03:contrast=1.08:saturation=1.15," if imp and imp[k].get("clair") else f"eq=brightness=-0.17:contrast=1.04:saturation=0.72,colorbalance=rs=0.05:gs=0.01:bs=-0.05:rh=0.04:bh=-0.04,")
+              + f"vignette=PI/3.6,format=yuv420p")
         wh = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height", "-of", "csv=p=0", c],
                             capture_output=True, text=True).stdout.strip().split("\n")[0].split(",")
         if int(wh[0]) > int(wh[1]) and int(wh[1]) < 1600:
             # vidéo couchée en basse définition : montrée entière sur fond flou, jamais recadrée et agrandie
             vf = (f"setpts={slow:.3f}*(PTS-STARTPTS),fps={FPS},split[a][b];"
-                  f"[a]scale=-2:1920,crop=1080:1920,boxblur=30:2,eq=brightness=-0.25:saturation=0.6[bg];"
-                  f"[b]scale=1080:-2,eq=brightness=-0.08:contrast=1.04:saturation=0.85[fg];"
-                  f"[bg][fg]overlay=0:(H-h)/2,vignette=PI/3.6,format=yuv420p")
+                  + (f"[a]scale=-2:1920,crop=1080:1920,boxblur=30:2,eq=gamma=1.5:brightness=0.02:saturation=1.1[bg];" if imp and imp[k].get("clair") else f"[a]scale=-2:1920,crop=1080:1920,boxblur=30:2,eq=brightness=-0.25:saturation=0.6[bg];")
+                  + (f"[b]scale=1080:-2,eq=gamma=1.6:contrast=1.12:saturation=1.3[fg];" if imp and imp[k].get("clair") else f"[b]scale=1080:-2,eq=brightness=-0.08:contrast=1.04:saturation=0.85[fg];")
+                  + f"[bg][fg]overlay=0:(H-h)/2" + (",format=yuv420p" if imp and imp[k].get("clair") else ",vignette=PI/3.6,format=yuv420p"))
         out = f"{work}/p{k}.mp4"
         sh(["ffmpeg", "-v", "error", "-y", "-ss", f"{ss:.2f}", "-stream_loop", "-1", "-i", c, "-t", f"{d:.3f}", "-vf", vf,
             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-r", str(FPS), out])
         files.append(out)
     # chaîne de fondus
-    inp, fc, last, t = [], [], "0:v", SHOT
+    inp, fc, last, t = [], [], "0:v", (cuts[0] + XF if imp and cuts else SHOT)
     for f in files:
         inp += ["-i", f]
     for k in range(1, len(files)):
         o = f"x{k}"
         fc.append(f"[{last}][{k}:v]xfade=transition=fade:duration={XF}:offset={t - XF:.3f}[{o}]")
-        last, t = o, t + SHOT - XF
+        last, t = o, (cuts[k] + XF if imp and k < len(cuts) else t + SHOT - XF)
     fc.append(f"[{last}]fade=in:st=0:d=0.3,trim=0:{total:.3f},setpts=PTS-STARTPTS[v]")
     out = f"{work}/fond.mp4"
     sh(["ffmpeg", "-v", "error", "-y", *inp, "-filter_complex", ";".join(fc), "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast",
