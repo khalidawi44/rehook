@@ -98,6 +98,10 @@ CSS = """html,body{margin:0;width:1080px;height:1920px;background:transparent;ov
 .ar span{margin:0 9px;display:inline-block}.ar .h{opacity:.5}.ar .c{color:#f1d58a;text-shadow:0 0 26px rgba(241,200,110,.7),0 3px 10px #000}
 .fr{margin-top:34px;font:400 var(--ff)/1.4 Atk;color:rgba(255,255,255,.9);text-shadow:0 2px 10px #000,0 0 18px rgba(0,0,0,.9)}
 .ref{margin-top:20px;font:400 28px Atk;letter-spacing:3px;color:rgba(241,213,138,.85);text-shadow:0 2px 8px #000}
+.acc{font:700 46px/1.25 Atk;color:#f1d58a;letter-spacing:1px;text-shadow:0 2px 12px #000;margin-bottom:10px}
+.mot{height:250px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;margin-bottom:30px}
+.mot .ma{direction:rtl;font:700 104px/1.2 Amiri;color:#f1d58a;text-shadow:0 0 30px rgba(241,200,110,.6),0 3px 10px #000}
+.mot .mf{font:700 50px/1.15 Atk;color:#fff;background:rgba(0,0,0,.55);border:2px solid rgba(241,213,138,.7);border-radius:18px;padding:10px 26px;max-width:900px;text-shadow:0 2px 8px #000}
 .bot{position:absolute;bottom:230px;width:100%;text-align:center;font:400 28px Atk;letter-spacing:2px;color:rgba(255,255,255,.7);text-shadow:0 2px 8px #000}
 .bot b{display:block;font-weight:400;font-size:24px;letter-spacing:4px;color:rgba(241,213,138,.7);margin-top:8px}
 """
@@ -118,6 +122,7 @@ async def pages(p, ev, fin, work, mif, logo):
     for s, a, b in p["seg"]:
         TR[s] = json.load(open(f"{mif}/tr/{pad3(s)}.json"))
         NOM[s] = json.load(open(f"{mif}/s/{pad3(s)}.json"))["n"]
+    GL = {s: json.load(open(f"{mif}/s/{pad3(s)}.json"))["ay"] for s, a, b in p["seg"]} if p.get("mot") else {}
     reciter = NOMS.get(p["rec"], p["rec"])
     segs = []
     ev = sorted(ev)
@@ -138,8 +143,14 @@ async def pages(p, ev, fin, work, mif, logo):
             if key not in cache:
                 cache[key] = (96 if L <= 40 else 86 if L <= 70 else 78 if L <= 120 else 70, 40 if len(fr(TR[sg["s"]], sg["v"])) < 260 else 34)
             fs, ff = cache[key][:2]
+            mot = ""
+            acc = f'<div class="acc">{p["accroche"]}</div>' if p.get("accroche") else ""
+            if GL:
+                w = GL[sg["s"]][sg["v"] - 1][sg["j"]]
+                g = re.sub(r"\s*·\s*", " : ", w.get("fr", "")).strip()
+                mot = f'<div class="mot"><div class="ma">{w["a"]}</div><div class="mf">{g}</div></div>'
             html = f"""<html><head><style>{css}</style></head><body style="--fs:{fs}px;--ff:{ff}px"><div class="shade"></div>
-<div class="wrap"><div class="ar">{sp}</div><div class="fr">{fr(TR[sg['s']], sg['v'])}</div><div class="ref">{NOM[sg['s']].upper()} {sg['s']}:{sg['v']}</div></div>
+<div class="wrap">{acc}{mot}<div class="ar">{sp}</div><div class="fr">{fr(TR[sg['s']], sg['v'])}</div><div class="ref">{NOM[sg['s']].upper()} {sg['s']}:{sg['v']}</div></div>
 <div class="bot">Récitation : {reciter}<b>MIFTAHCORAN.FR</b></div></body></html>"""
             await pg.set_content(html)
             await pg.evaluate("document.fonts.ready")
@@ -185,7 +196,11 @@ def fond(p, idx, clips, total, work):
         for k in range(n):
             g = groupes[ORDRE[k % len(ORDRE)]]
             pick.append(g[(idx * 3 + k // len(ORDRE) * 5 + (h >> k) % 2) % len(g)])
+    # plans numérotés (« 01-… ») : on les prend dans cet ordre, sans tirage
+    if clips and all(re.match(r"\d\d-", os.path.basename(c)) for c in clips):
+        pick = [sorted(clips)[k % len(clips)] for k in range(n)]
     # pas deux fois le même plan dans une vidéo si on peut l'éviter
+
     seen, uniq = set(), []
     for k, c in enumerate(pick):
         alt = c
@@ -207,6 +222,14 @@ def fond(p, idx, clips, total, work):
               f"crop=1080:1920:x='(iw-1080)/2':y='(ih-1920)/2',"
               f"eq=brightness=-0.17:contrast=1.04:saturation=0.72,colorbalance=rs=0.05:gs=0.01:bs=-0.05:rh=0.04:bh=-0.04,"
               f"vignette=PI/3.6,format=yuv420p")
+        wh = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height", "-of", "csv=p=0", c],
+                            capture_output=True, text=True).stdout.strip().split("\n")[0].split(",")
+        if int(wh[0]) > int(wh[1]) and int(wh[1]) < 1600:
+            # vidéo couchée en basse définition : montrée entière sur fond flou, jamais recadrée et agrandie
+            vf = (f"setpts={slow:.3f}*(PTS-STARTPTS),fps={FPS},split[a][b];"
+                  f"[a]scale=-2:1920,crop=1080:1920,boxblur=30:2,eq=brightness=-0.25:saturation=0.6[bg];"
+                  f"[b]scale=1080:-2,eq=brightness=-0.08:contrast=1.04:saturation=0.85[fg];"
+                  f"[bg][fg]overlay=0:(H-h)/2,vignette=PI/3.6,format=yuv420p")
         out = f"{work}/p{k}.mp4"
         sh(["ffmpeg", "-v", "error", "-y", "-ss", f"{ss:.2f}", "-stream_loop", "-1", "-i", c, "-t", f"{d:.3f}", "-vf", vf,
             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-r", str(FPS), out])
