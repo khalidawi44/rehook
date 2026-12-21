@@ -267,7 +267,7 @@ def description(p, mif, path, plans):
     L += [f"Récitation : {NOMS.get(p['rec'], p['rec'])}", "",
           "Le Prophète ﷺ a dit : « Celui qui indique un bien a la même récompense que celui qui le fait. » (Sahîh Muslim 1893)",
           "Partagez, commentez, et apprenez l'arabe du Coran gratuitement : https://miftahcoran.fr", "",
-          "#coran #quran #islam #recitation #tilawa #apprendrelarabe #miftah"]
+          "#coran #quran #islam #recitation #miftah"]
     open(path, "w").write("\n".join(L) + "\n")
     open(path.replace("description.txt", "sources.txt"), "w").write(
         f"Audio : EveryAyah.com ({p['rec']}), verset par verset. Droits des enregistrements : non confirmés.\n"
