@@ -277,7 +277,7 @@ img{{width:230px}}.k{{font:700 40px Atk;letter-spacing:8px;color:#e8c766;margin-
 .t{{font:700 {tsz}px/1.1 Atk;margin-top:60px;text-shadow:0 4px 24px #000,0 0 6px #000}}
 .s{{font:400 46px Atk;color:#f3d27a;margin-top:34px;text-shadow:0 2px 14px #000}}
 </style></head><body><div class="sh"></div><div class="c"><img src="{u(logo, 'image/png')}"><div class="k">{('SOURATE ' + nom).upper()}</div>
-<div class="ar">{' '.join(first_words)}</div><div class="t">{titre}</div><div class="s">Récitation : {NOMS.get(p['rec'], p['rec'])}</div></div></body></html>"""
+<div class="ar">{' '.join(first_words)}</div><div class="t">{titre}</div><div class="s">{p['rec'] if p['rec'].startswith('Rappel') else 'Récitation : ' + NOMS.get(p['rec'], p['rec'])}</div></div></body></html>"""
     async with async_playwright() as pw:
         b = await pw.chromium.launch()
         pg = await b.new_page(viewport={"width": 1080, "height": 1920})
