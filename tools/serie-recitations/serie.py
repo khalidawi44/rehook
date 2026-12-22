@@ -231,7 +231,7 @@ def fond(p, idx, clips, total, work):
               f"scale=w='ceil(max(1080/iw,1920/ih)*iw*(1+{z}*t/{d})/2)*2':h='ceil(max(1080/iw,1920/ih)*ih*(1+{z}*t/{d})/2)*2':eval=frame:flags=bicubic,"
               f"crop=1080:1920:x='(iw-1080)/2':y='(ih-1920)/2',"
               + (f"eq=brightness=0.03:contrast=1.08:saturation=1.15," if imp and imp[k].get("clair") else f"eq=brightness=-0.17:contrast=1.04:saturation=0.72,colorbalance=rs=0.05:gs=0.01:bs=-0.05:rh=0.04:bh=-0.04,")
-              + f"vignette=PI/3.6,format=yuv420p")
+              + ("format=yuv420p" if imp and imp[k].get("clair") else "vignette=PI/3.6,format=yuv420p"))
         wh = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=width,height", "-of", "csv=p=0", c],
                             capture_output=True, text=True).stdout.strip().split("\n")[0].split(",")
         if int(wh[0]) > int(wh[1]) and int(wh[1]) < 1600:
