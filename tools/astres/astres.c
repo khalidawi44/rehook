@@ -15,6 +15,7 @@ static float vn(float x,float y,float z){int xi=floorf(x),yi=floorf(y),zi=floorf
  float x1=a+(b-a)*fx,x2=c+(d-c)*fx,x3=e+(f-e)*fx,x4=g+(h-g)*fx,y1=x1+(x2-x1)*fy,y2=x3+(x4-x3)*fy;return y1+(y2-y1)*fz;}
 static float fbm(float x,float y,float z,int o){float s=0,a=.5,f=1;for(int i=0;i<o;i++){s+=a*vn(x*f,y*f,z*f);a*=.5;f*=2.03f;}return s;}
 static float ridge(float x,float y,float z,int o){float s=0,a=.5,f=1;for(int i=0;i<o;i++){float n=1-fabsf(2*vn(x*f,y*f,z*f)-1);s+=a*n*n;a*=.5;f*=2.1f;}return s;}
+static float MG=1;
 static void add(int i,float r,float g,float b){img[i*3]+=r;img[i*3+1]+=g;img[i*3+2]+=b;}
 static void stars(float t,float dens,float seed){for(int k=0;k<(int)(2600*dens);k++){int x=rnd(k,1,seed)*W,y=rnd(k,2,seed)*H;float b=powf(rnd(k,3,seed),6)*1.4f+.04f;b*=.75f+.25f*sinf(t*2+k);float c=rnd(k,4,seed);
  for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){int xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=W||yy>=H)continue;float w=(dx||dy)?.25f*b*b:b;add(yy*W+xx,w*(.8f+.2f*c),w*.85f,w*(1.1f-.2f*c));}}}
@@ -31,7 +32,7 @@ static void sphere(float cx,float cy,float R,float lx,float ly,float lz,int typ,
   float dif=nx*lx+ny*ly+nz*lz;float r=0,g=0,b=0;
   if(typ==1){ // lune
    float m=fbm(px*2.1f+5,py*2.1f,pz*2.1f,4);float cr2=ridge(px*7,py*7,pz*7,4);float mar=sm(fminf(1,fmaxf(0,(m-.5f)*7)));float alb=.78f-.38f*mar+.16f*cr2+.08f*fbm(px*12,py*12,pz*12,3)-.1f;
-   float l=fmaxf(0,dif);l=powf(l,.8f);float term=sm(fminf(1,fmaxf(0,dif*6+.5f)));l=l*term+.012f; r=alb*l*1.05f;g=alb*l*1.0f;b=alb*l*.95f;}
+   float l=fmaxf(0,dif);l=powf(l,.8f);float term=sm(fminf(1,fmaxf(0,dif*6+.5f)));l=l*term+.012f; r=alb*l*1.05f*MG;g=alb*l*1.0f*MG;b=alb*l*.95f*MG;}
   else if(typ==2){ // planète bleue aux veines de lumière
    float v=ridge(px*3.4f+3,py*3.4f,pz*3.4f+t*.05f,6);float e=powf(fmaxf(0,v-.58f)*2.6f,3.0f)*3.2f;float base=fbm(px*4,py*4,pz*4,4)*.12f;
    float l=fmaxf(0,dif)*.55f+.04f;r=base*l*.3f+e*.15f;g=base*l*.5f+e*.55f;b=base*l*1.0f+e*1.6f;float fr=powf(1-nz,3);r+=fr*.05f;g+=fr*.18f;b+=fr*.5f;}
@@ -76,6 +77,10 @@ int main(int c,char**v){int sc=atoi(v[1]),N=atoi(v[2]);float T=atof(v[3]);
    stars(t,1,21);neb(t,.15f,.25f,.6f,.45f,1.7f);sphere(W*.5f,H*1.12f,780,.6f,-.8f,.35f,2,.12f+t*.03f,0,0,0);}
   else if(sc==5){ // le soleil et la lune, vue rasante
    solar(t*1.5f,1.6f-u*.25f,.2f,-120,40,.25f);sphere(W*.8f,H*.62f,60,-1,.4f,.3f,1,.1f,0,0,0);}
+  else if(sc==6){ // pleine lune, grande, lumineuse
+   stars(t,1,31);neb(t,.18f,.22f,.4f,.35f,4.4f);MG=1.7f;glow(W/2,H*.845f,260,.45f,.46f,.5f,1.0f);sphere(W/2,H*.845f,280,.08f,-.05f,1,1,.03f*t,0,0,0);}
+  else if(sc==7){ // un mois lunaire : toutes les phases
+   stars(t,1,41);neb(t,.2f,.25f,.45f,.35f,2.2f);float a=-3.1f+u*6.2f;MG=1.6f;glow(W/2,H*.845f,230,.2f,.2f,.24f,.6f*(1-fabsf(a)/3.1f)+.05f);sphere(W/2,H*.845f,270,sinf(a),-.1f,cosf(a),1,.04f*t,0,0,0);}
   else if(sc==4){ // chacun vogue dans une orbite : vue large, les planètes tournent
    solar(t*3,0.95f+u*.08f,.36f+u*.06f,0,-20,.4f);}
   bloom(sc==2?.6f:1.6f);
