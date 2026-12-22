@@ -19,6 +19,14 @@ for f in sys.argv[1:]:
     if not mots:
         print(f, "aucun mot entendu, fichier laissé tel quel"); continue
     fin = mots[-1].end
+    # whisper rattache parfois le bruit au dernier mot : on coupe au premier vrai silence (0,15 s) après le début du dernier mot
+    deb, pas = mots[-1].start, 400  # fenêtres de 25 ms
+    rms = [float(np.sqrt((a[i:i + pas] ** 2).mean())) for i in range(0, len(a) - pas, pas)]
+    i0, run = int(deb * 16000) // pas, 0
+    for i in range(i0, len(rms)):
+        run = run + 1 if rms[i] < 0.01 else 0
+        if run >= 6:
+            fin = min(fin, (i - 5) * pas / 16000); break
     reste = a[int(fin * 16000):]
     bruit = float(np.sqrt((reste ** 2).mean())) if len(reste) else 0.0
     out = f + ".net.wav"
