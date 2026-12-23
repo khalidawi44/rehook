@@ -67,6 +67,11 @@ def main(cfg, outdir):
     subprocess.run(["rm", "-rf", work]); os.makedirs(work)
     dst = f"{outdir}/{c['nom']}"; os.makedirs(dst, exist_ok=True)
     fv = os.path.join(S.HERE, "fin-voix.wav")
+    if c.get("suite_voix"):  # série : « La suite demain : abonnez-vous pour ne pas la rater » après la voix de fin
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", fv, "-i", c["suite_voix"], "-filter_complex",
+                        "[0:a]aresample=44100,aformat=channel_layouts=stereo,apad=pad_dur=0.35[a];[1:a]aresample=44100,aformat=channel_layouts=stereo[b];[a][b]concat=n=2:v=0:a=1[o]",
+                        "-map", "[o]", f"{work}/fin-suite.wav"], check=True)
+        fv = f"{work}/fin-suite.wav"
     tail = S.FIN_GAP + dur(fv) + 0.6
     # 1. pages des versets (mot à mot) avec serie.pages, une fois par verset
     vpng = []

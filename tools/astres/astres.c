@@ -81,6 +81,12 @@ int main(int c,char**v){int sc=atoi(v[1]),N=atoi(v[2]);float T=atof(v[3]);
    stars(t,1,31);neb(t,.18f,.22f,.4f,.35f,4.4f);MG=1.7f;glow(W/2,H*.845f,260,.45f,.46f,.5f,1.0f);sphere(W/2,H*.845f,280,.08f,-.05f,1,1,.03f*t,0,0,0);}
   else if(sc==7){ // un mois lunaire : toutes les phases
    stars(t,1,41);neb(t,.2f,.25f,.45f,.35f,2.2f);float a=-3.1f+u*6.2f;MG=1.6f;glow(W/2,H*.845f,230,.2f,.2f,.24f,.6f*(1-fabsf(a)/3.1f)+.05f);sphere(W/2,H*.845f,270,sinf(a),-.1f,cosf(a),1,.04f*t,0,0,0);}
+  else if(sc==8){ // feu : grandes flammes qui montent, bas de l'image
+   for(int y=0;y<H;y++)for(int x=0;x<W;x++){float hy=(float)(H-y)/H; // 0 en bas, 1 en haut
+    float n=fbm(x/110.f,(y+t*520)/300.f,t*.35f,5);float n2=fbm(x/45.f+9,(y+t*800)/110.f,t*.6f,3);
+    float f=n*1.05f+n2*.32f-hy*2.3f+.02f;f=fmaxf(0,f);f=powf(f*1.9f,1.8f);
+    float r=f*2.2f,g=powf(f,1.7f)*1.25f,b=powf(f,3.2f)*.5f;add(y*W+x,r,g,b);}
+   for(int k=0;k<160;k++){float px=rnd(k,5,3)*W,sp=200+rnd(k,6,3)*300;float py=H-fmodf(t*sp+rnd(k,7,3)*H,H*.8f);float sx=px+40*sinf(t*2+k);if(sx<1||sx>W-2||py<1||py>H-2)continue;float a=.9f*(1-(H-py)/(H*.8f));for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++)add(((int)py+dy)*W+(int)sx+dx,a*1.6f,a*.7f,a*.15f);}}
   else if(sc==4){ // chacun vogue dans une orbite : vue large, les planètes tournent
    solar(t*3,0.95f+u*.08f,.36f+u*.06f,0,-20,.4f);}
   bloom(sc==2?.6f:1.6f);
