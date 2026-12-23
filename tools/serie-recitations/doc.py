@@ -78,7 +78,7 @@ def main(cfg, outdir):
     for k, v in enumerate(c["versets"]):
         A = json.load(open(f"{mif}/s/{v['sourate']:03d}.json"))
         vs = sorted({x for x, _ in v["passes"]})
-        p = {"seg": [[v["sourate"], vs[0], vs[-1]]], "titre": c["titre"], "q": c["q"], "rec": c["rec"], "mot": True, "accroche": v.get("accroche", "")}
+        p = {"seg": [[v["sourate"], vs[0], vs[-1]]], "titre": c["titre"], "q": c["q"], "rec": v.get("rec", c["rec"]), "mot": True, "accroche": v.get("accroche", "")}
         ev = [(t, v["sourate"], x, [w["a"] for w in A["ay"][x - 1]], j) for x, ts in v["passes"] for j, t in enumerate(ts)]
         wv = f"{work}/v{k}"; os.makedirs(wv)
         segs = asyncio.run(S.pages(p, ev, dur(v["audio"]), wv, mif, logo))
