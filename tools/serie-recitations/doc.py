@@ -90,7 +90,7 @@ def main(cfg, outdir):
     for o in c["ordre"]:
         if o[0] == "v":
             v = c["versets"][int(o[1:])]
-            items.append(dict(audio=v["audio"], d=dur(v["audio"]) + 0.5, pngs=vpng[int(o[1:])], clip=v["clip"], ss=v.get("ss", 0), music=False))
+            items.append(dict(audio=v["audio"], d=dur(v["audio"]) + 0.5, pngs=vpng[int(o[1:])], clip=v["clip"], ss=v.get("ss", 0), music=False, clair=v.get("clair", False)))
         else:
             ph = c["phrases"][int(o[1:])]
             d = dur(ph["audio"]) + GAP
