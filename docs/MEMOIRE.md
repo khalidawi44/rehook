@@ -305,3 +305,5 @@ Côté code :
 - 23/12/2026 : signature voulue par Fabrice : Shuraym (voix grave) quand Iblîs ou la menace parle, Hani Ar-Rifai pour le paradis, la miséricorde et les douas. Ép. 1 Âdam refait : 7:12 par Shuraym, 7:23 par Rifai (63 s). doc.py : `rec` par verset.
 
 - 24/12/2026 : vidéo 12, « Les prophètes · Épisode 2 : Idrîs » (68 s) : 19:56-57 puis 21:85-86 récités par Hani Ar-Rifai (éloge et miséricorde, donc pas Shuraym), rencontre au 4e ciel (Muslim 162), leçon sur la patience. Config /tmp/id/doc.json. Épisode 3 annoncé : Nûh (25/12). « Dhûl-Kifl » s'écrit « Dhoul-Kifle » pour la voix, « Allah le cite » était lu « à là le site » (dire « mentionne »).
+
+- 29/12/2026 : vidéo 13 refaite avec de vrais palmiers (Fabrice trouvait le palmier dessiné pas beau) : Commons, palmeraie de Bam (CC BY 3.0, une personne apparaît dans la plupart des plans : seuls 105,6-109,5 s recadré vers le bas et 8-18 s sont propres), palme au coucher (CC BY 2.0), lever de soleil sur des palmiers (CC BY 4.0). Plans rangés dans F:\REHOOK-sources\Miftah\Autres (palmeraie-source, palme-coucher, palmiers-aube, palmiers-soleil). Le disque E: est plein (0 octet libre).
